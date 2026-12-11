@@ -12,6 +12,7 @@ export function detectBrowserCapabilities(): BrowserCapabilityReport {
       webCryptoAvailable: false,
       mediaDevicesAvailable: false,
       indexedDbAvailable: false,
+      nativeFaceDetectorAvailable: false,
     };
   }
 
@@ -28,5 +29,6 @@ export function detectBrowserCapabilities(): BrowserCapabilityReport {
         typeof navigator.mediaDevices.getUserMedia === "function",
     ),
     indexedDbAvailable: Boolean(typeof window.indexedDB !== "undefined"),
+    nativeFaceDetectorAvailable: "FaceDetector" in window,
   };
 }

@@ -36,54 +36,130 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { BehaviouralAndAtoPanel } from "@/features/customer-intelligence/components/behaviour/BehaviouralAndAtoPanel";
+import { FaceAndLivenessPanel } from "@/features/customer-intelligence/components/biometrics/FaceAndLivenessPanel";
+import { DeviceAndSignaturePanel } from "@/features/customer-intelligence/components/devices/DeviceAndSignaturePanel";
 import { ModuleCapabilityStatus } from "@/features/customer-intelligence/components/ModuleCapabilityStatus";
-import { PhaseSectionCard } from "@/features/customer-intelligence/components/PhaseSectionCard";
+import { CustomerOnboardingPanel } from "@/features/customer-intelligence/components/onboarding/CustomerOnboardingPanel";
 import { PROPOSED_PERSON2_ENDPOINTS } from "@/features/customer-intelligence/data/syntheticFoundation";
+import { evaluateAccountTakeoverRisk } from "@/features/customer-intelligence/services/atoCorrelation";
 import {
+  analyzeBehaviouralDrift,
+  createSanitizedBehaviourEvent,
+  seedBehaviourBaselineForCustomer,
+} from "@/features/customer-intelligence/services/behaviourTracker";
+import {
+  composeCustomerSignalSummary,
   loadCustomerDirectoryForIntel,
-  loadCustomerSignalSummary,
 } from "@/features/customer-intelligence/services/customerIntelApi";
+import {
+  appendDeviceSignatureEvent,
+  bindCryptographicKeyToDevice,
+  registerOrUpdateDeviceRecord,
+  seedSyntheticDevicesFromCustomer,
+} from "@/features/customer-intelligence/services/deviceService";
+import { createInitialOnboardingRecordFromCustomer } from "@/features/customer-intelligence/services/onboardingService";
 import type {
   BackendContractStatus,
+  BiometricVerificationSummary,
   CustomerIntelligenceSectionId,
-  CustomerIntelligenceSignalSummary,
+  DeviceRecord,
+  DigitalSignatureVerificationResult,
+  OnboardingRecord,
+  PermittedDeviceMetadata,
+  SanitizedBehaviourEvent,
 } from "@/features/customer-intelligence/types";
 import type { CustomerSummary } from "@/types/risk";
+
+interface CustomerRuntimeState {
+  customer: CustomerSummary;
+  onboarding: OnboardingRecord;
+  devices: DeviceRecord[];
+  lastSignatureResult: DigitalSignatureVerificationResult | null;
+  biometricSummary: BiometricVerificationSummary;
+  baselineAvgFormSeconds: number;
+  baselineSessionFrequency24h: number;
+  baselineProfileModsPerSession: number;
+  sessionCount30d: number;
+  currentSessionFrequency24h: number;
+  behaviourEvents: SanitizedBehaviourEvent[];
+}
+
+function buildInitialRuntimeState(
+  customer: CustomerSummary,
+  sessionId: string,
+): CustomerRuntimeState {
+  const onboarding = createInitialOnboardingRecordFromCustomer(customer);
+  const devices = seedSyntheticDevicesFromCustomer(customer);
+  const seedBeh = seedBehaviourBaselineForCustomer(customer);
+
+  const sessionStartEvent = createSanitizedBehaviourEvent({
+    customerId: customer.id,
+    sessionId,
+    eventType: "SESSION_START",
+    targetSection: "overview",
+    metadata: { source: "workspace_init" },
+  });
+
+  return {
+    customer,
+    onboarding,
+    devices,
+    lastSignatureResult: null,
+    biometricSummary: {
+      customerId: customer.id,
+      consentGranted: false,
+      faceDetectionStatus: "not_started",
+      faceMatchStatus: "not_started",
+      matchConfidence: null,
+      livenessStatus: "not_started",
+      presentationAttackNote:
+        "Prototype heuristic liveness not yet executed.",
+      isSynthetic: true,
+    },
+    baselineAvgFormSeconds: seedBeh.baselineAvgFormSeconds,
+    baselineSessionFrequency24h: seedBeh.baselineSessionFrequency24h,
+    baselineProfileModsPerSession: seedBeh.baselineProfileModsPerSession,
+    sessionCount30d: seedBeh.sessionCount30d,
+    currentSessionFrequency24h: 1,
+    behaviourEvents: [sessionStartEvent, ...seedBeh.initialEvents],
+  };
+}
 
 const SECTION_TABS: Array<{
   id: CustomerIntelligenceSectionId;
   label: string;
-  phaseBadge: string;
+  badgeText: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
     id: "overview",
-    label: "Foundation & Contracts",
-    phaseBadge: "Phase 1",
+    label: "Overview & Contracts",
+    badgeText: "Summary",
     icon: Fingerprint,
   },
   {
     id: "onboarding",
-    label: "Customer Onboarding",
-    phaseBadge: "Phase 2",
+    label: "Onboarding & Info",
+    badgeText: "Core",
     icon: UserCheck,
   },
   {
     id: "devices-signatures",
-    label: "Devices & Signatures",
-    phaseBadge: "Phase 2",
+    label: "Devices & ECDSA Keys",
+    badgeText: "WebCrypto",
     icon: Laptop,
   },
   {
     id: "biometrics-liveness",
     label: "Face & Liveness",
-    phaseBadge: "Phase 3",
+    badgeText: "Prototype",
     icon: ScanFace,
   },
   {
     id: "behaviour-ato",
     label: "Behaviour & ATO",
-    phaseBadge: "Phase 3",
+    badgeText: "Multi-Signal",
     icon: ShieldAlert,
   },
 ];
@@ -91,14 +167,19 @@ const SECTION_TABS: Array<{
 export function CustomerIntelligenceWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const customerId = searchParams.get("customerId") ?? "";
+  const urlCustomerId = searchParams.get("customerId") ?? "";
   const { user, appPrefs } = useAuth();
+
+  const [sessionId] = React.useState(() => `sess_${Date.now().toString(36)}`);
 
   const [activeTab, setActiveTab] =
     React.useState<CustomerIntelligenceSectionId>("overview");
   const [directory, setDirectory] = React.useState<CustomerSummary[]>([]);
-  const [signalSummary, setSignalSummary] =
-    React.useState<CustomerIntelligenceSignalSummary | null>(null);
+  const [runtimeMap, setRuntimeMap] = React.useState<
+    Record<string, CustomerRuntimeState>
+  >({});
+  const [selectedCustomerId, setSelectedCustomerId] =
+    React.useState<string>(urlCustomerId);
   const [backendStatus, setBackendStatus] =
     React.useState<BackendContractStatus>("awaiting_contract");
   const [isSynthetic, setIsSynthetic] = React.useState<boolean>(true);
@@ -106,21 +187,32 @@ export function CustomerIntelligenceWorkspace() {
   const [loading, setLoading] = React.useState<boolean>(true);
   const [error, setError] = React.useState<string | null>(null);
 
-  const loadWorkspaceData = React.useCallback(async () => {
+  const loadDirectory = React.useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [dirRes, summaryRes] = await Promise.all([
-        loadCustomerDirectoryForIntel(),
-        loadCustomerSignalSummary(customerId),
-      ]);
+      const dirRes = await loadCustomerDirectoryForIntel();
       setDirectory(dirRes.data);
-      setSignalSummary(summaryRes.data);
-      setBackendStatus(
-        customerId ? summaryRes.backendStatus : dirRes.backendStatus,
-      );
-      setIsSynthetic(dirRes.isSynthetic || summaryRes.isSynthetic);
-      setNotice(summaryRes.notice ?? dirRes.notice);
+      setBackendStatus(dirRes.backendStatus);
+      setIsSynthetic(dirRes.isSynthetic);
+      setNotice(dirRes.notice);
+      setRuntimeMap((prev) => {
+        const next = { ...prev };
+        for (const cust of dirRes.data) {
+          if (!next[cust.id]) {
+            next[cust.id] = buildInitialRuntimeState(
+              cust,
+              sessionId,
+            );
+          }
+        }
+        return next;
+      });
+      setSelectedCustomerId((prev) => {
+        if (urlCustomerId) return urlCustomerId;
+        if (prev) return prev;
+        return dirRes.data[0]?.id ?? "";
+      });
     } catch (err) {
       setError(
         err instanceof Error
@@ -130,23 +222,32 @@ export function CustomerIntelligenceWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, [customerId]);
+  }, [urlCustomerId, sessionId]);
 
   React.useEffect(() => {
     let active = true;
-    void Promise.all([
-      loadCustomerDirectoryForIntel(),
-      loadCustomerSignalSummary(customerId),
-    ])
-      .then(([dirRes, summaryRes]) => {
+    void loadCustomerDirectoryForIntel()
+      .then((dirRes) => {
         if (!active) return;
         setDirectory(dirRes.data);
-        setSignalSummary(summaryRes.data);
-        setBackendStatus(
-          customerId ? summaryRes.backendStatus : dirRes.backendStatus,
+        setBackendStatus(dirRes.backendStatus);
+        setIsSynthetic(dirRes.isSynthetic);
+        setNotice(dirRes.notice);
+        setRuntimeMap((prev) => {
+          const next = { ...prev };
+          for (const cust of dirRes.data) {
+            if (!next[cust.id]) {
+              next[cust.id] = buildInitialRuntimeState(
+                cust,
+                sessionId,
+              );
+            }
+          }
+          return next;
+        });
+        setSelectedCustomerId(
+          urlCustomerId || dirRes.data[0]?.id || "",
         );
-        setIsSynthetic(dirRes.isSynthetic || summaryRes.isSynthetic);
-        setNotice(summaryRes.notice ?? dirRes.notice);
         setError(null);
       })
       .catch((err) => {
@@ -160,27 +261,395 @@ export function CustomerIntelligenceWorkspace() {
       .finally(() => {
         if (active) setLoading(false);
       });
-
     return () => {
       active = false;
     };
-  }, [customerId]);
+  }, [urlCustomerId, sessionId]);
 
-  const handleCustomerChange = (nextCustomerId: string) => {
-    if (!nextCustomerId) {
+  const activeState = selectedCustomerId
+    ? runtimeMap[selectedCustomerId] ?? null
+    : null;
+
+  const behaviourSummary = React.useMemo(() => {
+    if (!activeState) return null;
+    return analyzeBehaviouralDrift({
+      customerId: activeState.customer.id,
+      events: activeState.behaviourEvents,
+      baselineAvgFormSeconds: activeState.baselineAvgFormSeconds,
+      baselineSessionFrequency24h: activeState.baselineSessionFrequency24h,
+      baselineProfileModsPerSession: activeState.baselineProfileModsPerSession,
+      sessionCount30d: activeState.sessionCount30d,
+      currentSessionFrequency24h: activeState.currentSessionFrequency24h,
+    });
+  }, [activeState]);
+
+  const atoAssessment = React.useMemo(() => {
+    if (!activeState || !behaviourSummary) return null;
+    return evaluateAccountTakeoverRisk({
+      customer: activeState.customer,
+      devices: activeState.devices,
+      lastSignatureResult: activeState.lastSignatureResult,
+      behaviourSummary,
+      biometricSummary: activeState.biometricSummary,
+    });
+  }, [activeState, behaviourSummary]);
+
+  const signalSummary = React.useMemo(() => {
+    if (!activeState || !behaviourSummary || !atoAssessment) return null;
+    return composeCustomerSignalSummary({
+      customer: activeState.customer,
+      onboarding: activeState.onboarding,
+      devices: activeState.devices,
+      lastSignatureResult: activeState.lastSignatureResult,
+      biometricSummary: activeState.biometricSummary,
+      behaviourSummary,
+      atoAssessment,
+    });
+  }, [activeState, behaviourSummary, atoAssessment]);
+
+  const knownDocumentDigests = React.useMemo(() => {
+    const digests = new Set<string>();
+    for (const item of Object.values(runtimeMap)) {
+      if (item.onboarding.documentDigestSha256) {
+        digests.add(item.onboarding.documentDigestSha256.toLowerCase());
+      }
+    }
+    return digests;
+  }, [runtimeMap]);
+
+  const handleSelectCustomer = (nextId: string) => {
+    setSelectedCustomerId(nextId);
+    if (!nextId) {
       router.replace("/customer-intelligence");
       return;
     }
     router.replace(
-      `/customer-intelligence?customerId=${encodeURIComponent(nextCustomerId)}`,
+      `/customer-intelligence?customerId=${encodeURIComponent(nextId)}`,
     );
+  };
+
+  const handleTabSelect = (nextTab: CustomerIntelligenceSectionId) => {
+    setActiveTab(nextTab);
+    if (!selectedCustomerId) return;
+    setRuntimeMap((prev) => {
+      const current = prev[selectedCustomerId];
+      if (!current) return prev;
+      const navEvent = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "SECTION_NAVIGATION",
+        targetSection: nextTab,
+      });
+      return {
+        ...prev,
+        [selectedCustomerId]: {
+          ...current,
+          behaviourEvents: [navEvent, ...current.behaviourEvents],
+        },
+      };
+    });
+  };
+
+  const handleOnboardingCreated = async (
+    record: OnboardingRecord,
+    durationSeconds: number,
+  ) => {
+    const newCustomer: CustomerSummary = {
+      id: record.customerId,
+      name: record.fullName,
+      email: record.email,
+      registeredAt: record.updatedAt.slice(0, 10),
+      accountStatus: record.accountStatus,
+      riskScore: record.suspiciousIndicators.length > 0 ? 58 : 18,
+      riskLevel: record.suspiciousIndicators.length > 0 ? "medium" : "low",
+      deviceSummary: "Pending Device Registration",
+      lastActivityAt: record.updatedAt,
+      recentActivitySummary: "Customer onboarding submitted via RiskPulse P3",
+      indicators: record.suspiciousIndicators,
+      isSynthetic: true,
+    };
+
+    const seedBeh = seedBehaviourBaselineForCustomer(newCustomer);
+    const submitEvent = createSanitizedBehaviourEvent({
+      customerId: record.customerId,
+      sessionId,
+      eventType: "ONBOARDING_SUBMITTED",
+      targetSection: "onboarding",
+      durationMs: Math.round(durationSeconds * 1000),
+      metadata: {
+        indicatorCount: record.suspiciousIndicators.length,
+        hasDocumentDigest: Boolean(record.documentDigestSha256),
+      },
+    });
+
+    setDirectory((prev) => [newCustomer, ...prev]);
+    setRuntimeMap((prev) => ({
+      ...prev,
+      [record.customerId]: {
+        customer: newCustomer,
+        onboarding: record,
+        devices: [],
+        lastSignatureResult: null,
+        biometricSummary: {
+          customerId: record.customerId,
+          consentGranted: false,
+          faceDetectionStatus: "not_started",
+          faceMatchStatus: "not_started",
+          matchConfidence: null,
+          livenessStatus: "not_started",
+          presentationAttackNote: "Not yet evaluated.",
+          isSynthetic: true,
+        },
+        baselineAvgFormSeconds: seedBeh.baselineAvgFormSeconds,
+        baselineSessionFrequency24h: seedBeh.baselineSessionFrequency24h,
+        baselineProfileModsPerSession: seedBeh.baselineProfileModsPerSession,
+        sessionCount30d: 1,
+        currentSessionFrequency24h: 1,
+        behaviourEvents: [submitEvent],
+      },
+    }));
+    handleSelectCustomer(record.customerId);
+  };
+
+  const handleProfileUpdated = async (
+    custId: string,
+    updated: OnboardingRecord,
+  ) => {
+    setDirectory((prev) =>
+      prev.map((c) =>
+        c.id === custId
+          ? {
+              ...c,
+              name: updated.fullName,
+              email: updated.email,
+              accountStatus: updated.accountStatus,
+              lastActivityAt: updated.updatedAt,
+            }
+          : c,
+      ),
+    );
+    setRuntimeMap((prev) => {
+      const current = prev[custId];
+      if (!current) return prev;
+      const modEvent = createSanitizedBehaviourEvent({
+        customerId: custId,
+        sessionId,
+        eventType: "PROFILE_MODIFIED",
+        targetSection: "onboarding",
+        metadata: { verificationStatus: updated.verificationStatus },
+      });
+      return {
+        ...prev,
+        [custId]: {
+          ...current,
+          customer: {
+            ...current.customer,
+            name: updated.fullName,
+            email: updated.email,
+            accountStatus: updated.accountStatus,
+            lastActivityAt: updated.updatedAt,
+          },
+          onboarding: updated,
+          behaviourEvents: [modEvent, ...current.behaviourEvents],
+        },
+      };
+    });
+  };
+
+  const handleRegisterDevice = (metadata: PermittedDeviceMetadata) => {
+    if (!selectedCustomerId) return;
+    setRuntimeMap((prev) => {
+      const current = prev[selectedCustomerId];
+      if (!current) return prev;
+      const { record, isNewDevice } = registerOrUpdateDeviceRecord(
+        selectedCustomerId,
+        metadata,
+        current.devices,
+      );
+      const nextDevices = current.devices.some(
+        (d) => d.deviceId === record.deviceId,
+      )
+        ? current.devices.map((d) =>
+            d.deviceId === record.deviceId ? record : d,
+          )
+        : [record, ...current.devices];
+
+      const devEvent = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "DEVICE_REGISTERED",
+        targetSection: "devices-signatures",
+        metadata: { isNewDevice, trustLevel: record.trustLevel },
+      });
+
+      return {
+        ...prev,
+        [selectedCustomerId]: {
+          ...current,
+          devices: nextDevices,
+          behaviourEvents: [devEvent, ...current.behaviourEvents],
+        },
+      };
+    });
+  };
+
+  const handleSimulateNewDeviceScenario = () => {
+    handleRegisterDevice({
+      deviceReference: `devref_sim_${Date.now().toString(36).slice(-6)}`,
+      platformSummary: "Linux Desktop (Simulated)",
+      browserFamily: "Firefox Nightly (Simulated)",
+      viewportClass: "desktop",
+      timezone: "America/Sao_Paulo",
+      language: "pt-BR",
+      concurrencyBucket: "high",
+      isSecureContext: true,
+      collectedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleBindKeyToDevice = (
+    deviceId: string,
+    keyId: string,
+    fingerprintSha256: string,
+  ) => {
+    if (!selectedCustomerId) return;
+    setRuntimeMap((prev) => {
+      const current = prev[selectedCustomerId];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [selectedCustomerId]: {
+          ...current,
+          devices: current.devices.map((d) =>
+            d.deviceId === deviceId
+              ? bindCryptographicKeyToDevice(d, keyId, fingerprintSha256)
+              : d,
+          ),
+        },
+      };
+    });
+  };
+
+  const handleSignatureVerified = (
+    deviceId: string,
+    result: DigitalSignatureVerificationResult,
+  ) => {
+    if (!selectedCustomerId) return;
+    setRuntimeMap((prev) => {
+      const current = prev[selectedCustomerId];
+      if (!current) return prev;
+      const sigEvent = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "SIGNATURE_CHALLENGE",
+        targetSection: "devices-signatures",
+        metadata: { verified: result.verified },
+      });
+      return {
+        ...prev,
+        [selectedCustomerId]: {
+          ...current,
+          lastSignatureResult: result,
+          devices: current.devices.map((d) =>
+            d.deviceId === deviceId
+              ? appendDeviceSignatureEvent(
+                  d,
+                  result.verified,
+                  result.verified
+                    ? `Challenge ${result.challengeId} verified via ECDSA P-256.`
+                    : `Challenge ${result.challengeId} rejected: ${result.rejectionReason ?? "invalid"}`,
+                )
+              : d,
+          ),
+          behaviourEvents: [sigEvent, ...current.behaviourEvents],
+        },
+      };
+    });
+  };
+
+  const handleBiometricUpdated = (nextBio: BiometricVerificationSummary) => {
+    if (!selectedCustomerId) return;
+    setRuntimeMap((prev) => {
+      const current = prev[selectedCustomerId];
+      if (!current) return prev;
+      const bioEvent = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "BIOMETRIC_CHECK",
+        targetSection: "biometrics-liveness",
+        metadata: {
+          faceDetectionStatus: nextBio.faceDetectionStatus,
+          livenessStatus: nextBio.livenessStatus,
+        },
+      });
+      return {
+        ...prev,
+        [selectedCustomerId]: {
+          ...current,
+          biometricSummary: nextBio,
+          behaviourEvents: [bioEvent, ...current.behaviourEvents],
+        },
+      };
+    });
+  };
+
+  const handleSimulateDriftBurst = () => {
+    if (!selectedCustomerId) return;
+    setRuntimeMap((prev) => {
+      const current = prev[selectedCustomerId];
+      if (!current) return prev;
+      const mod1 = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "PROFILE_MODIFIED",
+        targetSection: "onboarding",
+        metadata: { simulated: true },
+      });
+      const mod2 = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "PROFILE_MODIFIED",
+        targetSection: "onboarding",
+        metadata: { simulated: true },
+      });
+      const fastSubmit = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "ONBOARDING_SUBMITTED",
+        targetSection: "onboarding",
+        durationMs: 4200,
+        metadata: { simulated: true },
+      });
+      const burst = createSanitizedBehaviourEvent({
+        customerId: selectedCustomerId,
+        sessionId,
+        eventType: "RAPID_ACTION_BURST",
+        targetSection: "behaviour-ato",
+        metadata: { simulated: true },
+      });
+
+      return {
+        ...prev,
+        [selectedCustomerId]: {
+          ...current,
+          currentSessionFrequency24h: current.currentSessionFrequency24h + 4,
+          behaviourEvents: [
+            burst,
+            fastSubmit,
+            mod2,
+            mod1,
+            ...current.behaviourEvents,
+          ],
+        },
+      };
+    });
   };
 
   if (loading) {
     return (
       <LoadingState
         title="Initializing Customer Intelligence module..."
-        description="Loading customer context and verifying integration boundaries."
+        description="Loading customer records, security controls, and capability telemetry."
       />
     );
   }
@@ -190,7 +659,7 @@ export function CustomerIntelligenceWorkspace() {
       <ErrorState
         title="Customer Intelligence Initialization Error"
         message={error}
-        onRetry={() => void loadWorkspaceData()}
+        onRetry={() => void loadDirectory()}
       />
     );
   }
@@ -201,10 +670,10 @@ export function CustomerIntelligenceWorkspace() {
     <div className="space-y-6">
       <PageHeader
         title="Customer Intelligence &amp; Security"
-        description="Person 3 module foundation for onboarding, cryptographic device identity, biometric verification, behavioural drift, and account takeover monitoring."
+        description="Customer onboarding, device posture, Web Crypto ECDSA P-256 signatures, consent-gated face/liveness checks, behavioural drift, and multi-signal ATO correlation."
         badge={
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="default">Phase 1 Foundation</Badge>
+            <Badge variant="default">Person 3 Module Active</Badge>
             {isSynthetic && appPrefs.showSyntheticBadges ? (
               <SyntheticDataBadge />
             ) : null}
@@ -213,17 +682,25 @@ export function CustomerIntelligenceWorkspace() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="outline" size="sm">
-              <Link href={customerId ? `/customers/${customerId}` : "/customers"}>
+              <Link
+                href={
+                  selectedCustomerId
+                    ? `/customers/${selectedCustomerId}`
+                    : "/customers"
+                }
+              >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>
-                  {customerId ? "Back to Customer Profile" : "Customer Directory"}
+                  {selectedCustomerId
+                    ? "Back to Customer Profile"
+                    : "Customer Directory"}
                 </span>
               </Link>
             </Button>
-            {customerId && canInvestigate ? (
+            {selectedCustomerId && canInvestigate ? (
               <Button asChild size="sm">
                 <Link
-                  href={`/fraud-intelligence?customerId=${encodeURIComponent(customerId)}`}
+                  href={`/fraud-intelligence?customerId=${encodeURIComponent(selectedCustomerId)}`}
                 >
                   <Network className="h-3.5 w-3.5" />
                   <span>Fraud Investigation (P4)</span>
@@ -234,19 +711,17 @@ export function CustomerIntelligenceWorkspace() {
         }
       />
 
-      {/* Customer Context Selector & Summary Card */}
+      {/* Customer Context Selector */}
       <Card className="border-rp-primary/35">
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <CardTitle className="text-base">
               {signalSummary
                 ? `Active Subject: ${signalSummary.customerName ?? signalSummary.customerId} (${signalSummary.customerId})`
-                : "Select a Monitored Customer Context"}
+                : "Select a Customer Context"}
             </CardTitle>
             <CardDescription>
-              {signalSummary
-                ? "Deep-link context preserved. Phase 2 and Phase 3 workflows will operate against this customer context."
-                : "Choose a customer record to inspect its Phase 1 contract summary or jump directly from Customer Overview."}
+              All onboarding, device, ECDSA key, biometric, behavioural, and ATO signals stay synchronized for this customer ID.
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -255,8 +730,8 @@ export function CustomerIntelligenceWorkspace() {
             </label>
             <select
               id="ci-customer-select"
-              value={customerId}
-              onChange={(e) => handleCustomerChange(e.target.value)}
+              value={selectedCustomerId}
+              onChange={(e) => handleSelectCustomer(e.target.value)}
               className="h-9 rounded-lg border border-rp-border bg-rp-sidebar px-3 text-xs text-rp-text focus:border-rp-primary focus:outline-none"
             >
               <option value="">-- Select Customer --</option>
@@ -288,10 +763,9 @@ export function CustomerIntelligenceWorkspace() {
         ) : null}
       </Card>
 
-      {/* Browser & Adapter Readiness */}
       <ModuleCapabilityStatus backendStatus={backendStatus} />
 
-      {/* Section Navigation Tabs */}
+      {/* Workspace Section Tabs */}
       <div
         role="tablist"
         aria-label="Customer Intelligence Sections"
@@ -306,7 +780,7 @@ export function CustomerIntelligenceWorkspace() {
               type="button"
               role="tab"
               aria-selected={isSelected}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabSelect(tab.id)}
               className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                 isSelected
                   ? "border-rp-primary/60 bg-rp-primary/15 text-rp-text"
@@ -315,29 +789,29 @@ export function CustomerIntelligenceWorkspace() {
             >
               <Icon className="h-3.5 w-3.5 text-rp-primary" />
               <span>{tab.label}</span>
-              <Badge variant={tab.phaseBadge === "Phase 1" ? "success" : "neutral"}>
-                {tab.phaseBadge}
+              <Badge variant={isSelected ? "default" : "neutral"}>
+                {tab.badgeText}
               </Badge>
             </button>
           );
         })}
       </div>
 
-      {/* Active Section Content */}
+      {/* Overview & Contracts */}
       {activeTab === "overview" ? (
         <div className="space-y-6">
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Person 4 Handoff Contract (CustomerIntelligenceSignalSummary)
-                </CardTitle>
-                <CardDescription>
-                  Read-model structure consumed by Fraud Intelligence (/fraud-intelligence)
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3 text-xs text-rp-text-secondary">
-                {signalSummary ? (
+          {signalSummary ? (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    Live Person 4 Handoff Contract (CustomerIntelligenceSignalSummary)
+                  </CardTitle>
+                  <CardDescription>
+                    Synchronized read-model consumed by Fraud Investigation (/fraud-intelligence)
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
                   <div className="grid grid-cols-2 gap-2 rounded-lg border border-rp-border bg-rp-sidebar/70 p-3">
                     <div>
                       <span className="text-rp-text-muted">Onboarding Status</span>
@@ -346,8 +820,11 @@ export function CustomerIntelligenceWorkspace() {
                       </p>
                     </div>
                     <div>
-                      <span className="text-rp-text-muted">Device Trust</span>
+                      <span className="text-rp-text-muted">
+                        Devices &amp; Trust
+                      </span>
                       <p className="mt-0.5 font-medium text-rp-text">
+                        {signalSummary.registeredDeviceCount} ·{" "}
                         {signalSummary.deviceTrustLevel}
                       </p>
                     </div>
@@ -362,8 +839,8 @@ export function CustomerIntelligenceWorkspace() {
                       <span className="text-rp-text-muted">ECDSA Key Verified</span>
                       <p className="mt-0.5 font-medium text-rp-text">
                         {signalSummary.digitalSignatureVerified
-                          ? "Yes (key possession)"
-                          : "Pending Phase 2"}
+                          ? "Verified (key possession)"
+                          : "Not yet verified"}
                       </p>
                     </div>
                     <div className="col-span-2 border-t border-rp-border pt-2">
@@ -373,78 +850,50 @@ export function CustomerIntelligenceWorkspace() {
                       <p className="mt-0.5 font-medium text-rp-text">
                         {signalSummary.corroboratedAtoRisk
                           ? `Elevated (${signalSummary.atoSignals.length} supporting indicators)`
-                          : "Not triggered (requires multi-signal corroboration)"}
+                          : "Not triggered"}
                       </p>
                     </div>
                   </div>
-                ) : (
-                  <p>
-                    Select a customer above to preview the{" "}
-                    <code className="text-rp-primary">
-                      CustomerIntelligenceSignalSummary
-                    </code>{" "}
-                    payload structure for Person 4.
-                  </p>
-                )}
-                <p>
-                  Feature module boundary:{" "}
-                  <code className="text-rp-primary">
-                    src/features/customer-intelligence/
-                  </code>
-                </p>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Module Isolation &amp; Shared Code Boundary
-                </CardTitle>
-                <CardDescription>
-                  Phase 1 architectural guardrails
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ul className="space-y-2 text-xs text-rp-text-secondary">
-                  <li className="flex items-start gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rp-success" />
-                    <span>
-                      Renders inside Person 1&apos;s shared{" "}
-                      <code className="text-rp-text">AppShell</code>,{" "}
-                      <code className="text-rp-text">AuthContext</code>, and{" "}
-                      <code className="text-rp-text">rp-*</code> design tokens.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rp-success" />
-                    <span>
-                      Uses isolated API adapters in{" "}
-                      <code className="text-rp-text">
-                        services/customerIntelApi.ts
-                      </code>{" "}
-                      so unconfirmed Person 2 routes are never assumed live.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rp-success" />
-                    <span>
-                      Preserves Phase 2/3 gating: no premature biometric ML,
-                      liveness, or keypair mutations in Phase 1.
-                    </span>
-                  </li>
-                </ul>
-              </CardContent>
-            </Card>
-          </div>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    Explainable Supporting Evidence
+                  </CardTitle>
+                  <CardDescription>
+                    Aggregated across onboarding, devices, biometrics, and behaviour
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {signalSummary.atoSignals.length > 0 ? (
+                    <ul className="space-y-2 text-xs text-rp-text-secondary">
+                      {signalSummary.atoSignals.map((sig) => (
+                        <li key={sig} className="flex items-start gap-2">
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-rp-warning" />
+                          <span>{sig}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-rp-success">
+                      No active multi-signal ATO evidence for this customer.
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          ) : null}
 
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
-                Proposed Person 2 Backend API Contracts
+                Person 2 Backend API Contracts (Adapter-Ready)
               </CardTitle>
               <CardDescription>
-                Endpoint specifications coordinated with Person 2 (status: awaiting{" "}
-                <code className="text-rp-primary">origin/Backend</code> implementation)
+                Client logic runs independently via isolated adapters while awaiting{" "}
+                <code className="text-rp-primary">origin/Backend</code>
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -455,7 +904,7 @@ export function CustomerIntelligenceWorkspace() {
                     <TableHead>Proposed Path</TableHead>
                     <TableHead>Domain</TableHead>
                     <TableHead>Purpose</TableHead>
-                    <TableHead>Contract Status</TableHead>
+                    <TableHead>Status</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -474,7 +923,7 @@ export function CustomerIntelligenceWorkspace() {
                         {ep.purpose}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="warning">Awaiting Person 2</Badge>
+                        <Badge variant="warning">Adapter Fallback</Badge>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -486,99 +935,69 @@ export function CustomerIntelligenceWorkspace() {
       ) : null}
 
       {activeTab === "onboarding" ? (
-        <PhaseSectionCard
-          title="Customer Onboarding & Information Management"
-          phaseLabel="Scheduled: Phase 2"
-          description="Customer registration, personal/contact/account collection, identity document metadata digest, verification progress, and suspicious onboarding indicators."
-          plannedFeatures={[
-            "Multi-section Zod-validated customer onboarding form",
-            "Identity document upload with client SHA-256 file digest",
-            "Customer verification progress tracker & profile updates",
-            "Explainable suspicious onboarding activity indicators",
-          ]}
-          securityBoundaries={[
-            "Never persist unvalidated inputs or expose sensitive PII in logs",
-            "Treat onboarding flags as explainable indicators, not automated guilt labels",
-          ]}
-          backendDependencies={[
-            "POST /customers",
-            "GET /customers",
-            "GET /customers/:id",
-            "PATCH /customers/:id",
-          ]}
+        <CustomerOnboardingPanel
+          key={activeState?.onboarding.customerId ?? "none"}
+          activeRecord={activeState?.onboarding ?? null}
+          knownDocumentDigests={knownDocumentDigests}
+          onOnboardingCreated={handleOnboardingCreated}
+          onProfileUpdated={handleProfileUpdated}
+          onFormStarted={() => {
+            if (!selectedCustomerId) return;
+            setRuntimeMap((prev) => {
+              const current = prev[selectedCustomerId];
+              if (!current) return prev;
+              const startEvent = createSanitizedBehaviourEvent({
+                customerId: selectedCustomerId,
+                sessionId,
+                eventType: "ONBOARDING_STARTED",
+                targetSection: "onboarding",
+              });
+              return {
+                ...prev,
+                [selectedCustomerId]: {
+                  ...current,
+                  behaviourEvents: [startEvent, ...current.behaviourEvents],
+                },
+              };
+            });
+          }}
         />
       ) : null}
 
-      {activeTab === "devices-signatures" ? (
-        <PhaseSectionCard
-          title="Device Intelligence & Web Crypto Digital Signatures"
-          phaseLabel="Scheduled: Phase 2"
-          description="Permitted device registration, known vs. new device intelligence, and ECDSA P-256 (SHA-256) challenge-response signatures."
-          plannedFeatures={[
-            "Non-invasive permitted device metadata & reference generation",
-            "Known devices table, activity timeline & unusual device alerts",
-            "Web Crypto ECDSA P-256 non-extractable keypair stored in IndexedDB",
-            "Fresh challenge signing & public-key signature verification workflow",
-          ]}
-          securityBoundaries={[
-            "Private keys never leave the client device and are never displayed in UI",
-            "Single-use fresh nonce challenges prevent replay attacks",
-            "Valid digital signature proves key possession, not human identity",
-          ]}
-          backendDependencies={[
-            "POST /devices/register",
-            "GET /devices/:customerId",
-            "POST /devices/verify",
-            "POST /signatures/keys",
-            "POST /signatures/challenge",
-            "POST /signatures/verify",
-          ]}
+      {activeTab === "devices-signatures" && activeState ? (
+        <DeviceAndSignaturePanel
+          key={activeState.customer.id}
+          customerId={activeState.customer.id}
+          customerName={activeState.onboarding.fullName}
+          devices={activeState.devices}
+          onRegisterDevice={handleRegisterDevice}
+          onSimulateNewDeviceScenario={handleSimulateNewDeviceScenario}
+          onBindKeyToDevice={handleBindKeyToDevice}
+          onSignatureVerified={handleSignatureVerified}
         />
       ) : null}
 
-      {activeTab === "biometrics-liveness" ? (
-        <PhaseSectionCard
-          title="Face Detection, Recognition & Liveness Verification"
-          phaseLabel="Scheduled: Phase 3"
-          description="Consent-gated camera capture, face presence vs. identity matching, interactive liveness challenges, and clearly labelled heuristic presentation checks."
-          plannedFeatures={[
-            "Explicit customer consent gate before MediaDevices camera access",
-            "Face presence detection separate from reference face comparison",
-            "Blink / head-movement liveness challenge with failure reasons & retry",
-            "Manual verification fallback when camera is denied or unsupported",
-          ]}
-          securityBoundaries={[
-            "Face detection alone does not prove identity",
-            "Avoid unnecessary storage of raw face images; process in memory",
-            "Heuristic presentation checks must be labelled prototype/non-certified",
-          ]}
-          backendDependencies={[
-            "POST /customers/:id/verification-events (status & metadata only)",
-          ]}
+      {activeTab === "biometrics-liveness" && activeState ? (
+        <FaceAndLivenessPanel
+          key={activeState.customer.id}
+          customerName={activeState.onboarding.fullName}
+          summary={activeState.biometricSummary}
+          onBiometricUpdated={handleBiometricUpdated}
         />
       ) : null}
 
-      {activeTab === "behaviour-ato" ? (
-        <PhaseSectionCard
-          title="Behavioural Intelligence & Account Takeover Monitoring"
-          phaseLabel="Scheduled: Phase 3"
-          description="Privacy-safe interaction telemetry, customer baseline & drift comparison, and multi-signal Account Takeover correlation."
-          plannedFeatures={[
-            "Session, navigation, form duration & modification frequency metadata",
-            "Baseline comparison chart, activity timeline & explainable drift flags",
-            "Multi-signal ATO engine combining device, behaviour, signature & profile changes",
-            "Handoff of supporting evidence to Person 4 (/fraud-intelligence)",
-          ]}
-          securityBoundaries={[
-            "Never collect passwords, typed keystrokes, or private message content",
-            "Never flag Account Takeover from a single new device or IP alone",
-          ]}
-          backendDependencies={[
-            "POST /behaviour/events",
-            "GET /behaviour/:customerId",
-            "GET /behaviour/:customerId/analysis",
-            "GET /customers/:id/intelligence-summary",
-          ]}
+      {activeTab === "behaviour-ato" &&
+      activeState &&
+      behaviourSummary &&
+      atoAssessment ? (
+        <BehaviouralAndAtoPanel
+          customerId={activeState.customer.id}
+          customerName={activeState.onboarding.fullName}
+          behaviourSummary={behaviourSummary}
+          atoAssessment={atoAssessment}
+          devices={activeState.devices}
+          canInvestigate={canInvestigate}
+          onSimulateDriftBurst={handleSimulateDriftBurst}
         />
       ) : null}
     </div>
