@@ -142,11 +142,14 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-rp-text-muted">
-                Role View (UI Only)
+                {isDemoSession
+                  ? "Role View (Demo Only)"
+                  : "Live Backend Role (JWT)"}
               </DropdownMenuLabel>
               {ROLES.map((role) => (
                 <DropdownMenuItem
                   key={role}
+                  disabled={!isDemoSession && user.role !== role}
                   onClick={() => setPreviewRole(role)}
                   className="justify-between"
                 >

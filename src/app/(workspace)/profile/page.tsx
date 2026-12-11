@@ -90,11 +90,7 @@ export default function ProfilePage() {
     try {
       const res = await updateUserProfile(parsed.data);
       updateProfileState(parsed.data);
-      setProfileStatus(
-        res.isDemo
-          ? "Profile updated in demo session state."
-          : "Profile updated successfully.",
-      );
+      setProfileStatus(res.message);
     } catch (err) {
       setProfileError(
         err instanceof Error ? err.message : "Failed to update profile.",

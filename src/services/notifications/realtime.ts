@@ -1,9 +1,14 @@
+import { io, type Socket } from "socket.io-client";
 import { env } from "@/config/env";
+import { getAuthToken } from "@/services/api/client";
+import { mapBackendAlertToItem } from "@/services/api/riskpulse";
+import type { AlertItem } from "@/types/risk";
 
 export type RealtimeChannelState =
   | "unconfigured"
   | "ready_for_socket_io"
-  | "connected";
+  | "connected"
+  | "error";
 
 export interface RealtimeStatusInfo {
   state: RealtimeChannelState;
@@ -12,8 +17,7 @@ export interface RealtimeStatusInfo {
 }
 
 /**
- * Reports Socket.IO real-time alert readiness without fabricating an active
- * WebSocket connection when NEXT_PUBLIC_WS_URL / Person 2's gateway is absent.
+ * Reports Socket.IO real-time alert readiness.
  */
 export function getRealtimeAlertStatus(): RealtimeStatusInfo {
   if (!env.wsUrl) {
@@ -28,5 +32,65 @@ export function getRealtimeAlertStatus(): RealtimeStatusInfo {
     state: "ready_for_socket_io",
     endpoint: env.wsUrl,
     label: `Socket.IO Endpoint Configured (${env.wsUrl})`,
+  };
+}
+
+interface SocketAlertEnvelope {
+  event: "alert:created" | "alert:updated";
+  timestamp: string;
+  alert: Parameters<typeof mapBackendAlertToItem>[0];
+}
+
+export function connectAlertSocket(handlers: {
+  onStatusChange: (status: RealtimeStatusInfo) => void;
+  onAlertCreated: (alert: AlertItem) => void;
+  onAlertUpdated: (alert: AlertItem) => void;
+}): () => void {
+  const token = getAuthToken();
+  if (!env.wsUrl || !token) {
+    handlers.onStatusChange(getRealtimeAlertStatus());
+    return () => {};
+  }
+
+  const socket: Socket = io(env.wsUrl, {
+    auth: { token },
+    transports: ["websocket", "polling"],
+    reconnectionAttempts: 3,
+  });
+
+  socket.on("connect", () => {
+    handlers.onStatusChange({
+      state: "connected",
+      endpoint: env.wsUrl,
+      label: `Socket.IO Live (${env.wsUrl})`,
+    });
+  });
+
+  socket.on("alert:created", (payload: SocketAlertEnvelope) => {
+    if (payload?.alert) {
+      handlers.onAlertCreated(mapBackendAlertToItem(payload.alert));
+    }
+  });
+
+  socket.on("alert:updated", (payload: SocketAlertEnvelope) => {
+    if (payload?.alert) {
+      handlers.onAlertUpdated(mapBackendAlertToItem(payload.alert));
+    }
+  });
+
+  socket.on("connect_error", () => {
+    handlers.onStatusChange({
+      state: "error",
+      endpoint: env.wsUrl,
+      label: "Socket.IO Reconnecting / Fallback",
+    });
+  });
+
+  socket.on("disconnect", () => {
+    handlers.onStatusChange(getRealtimeAlertStatus());
+  });
+
+  return () => {
+    socket.disconnect();
   };
 }

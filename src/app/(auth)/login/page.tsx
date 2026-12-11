@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
+import { checkBackendHealth } from "@/services/api/client";
 import { loginUser } from "@/services/auth";
 import type { UserRole } from "@/types/auth";
 
@@ -31,9 +32,28 @@ const ROLES: UserRole[] = ["Admin", "Investigator", "Analyst"];
 export default function LoginPage() {
   const router = useRouter();
   const { setSessionUser } = useAuth();
-  const [email, setEmail] = React.useState("investigator@riskpulse.demo");
-  const [password, setPassword] = React.useState("RiskPulse#2026");
+  const [email, setEmail] = React.useState("investigator@riskpulse.io");
+  const [password, setPassword] = React.useState("Password123!");
   const [roleHint, setRoleHint] = React.useState<UserRole>("Investigator");
+  const [backendStatus, setBackendStatus] = React.useState<{
+    reachable: boolean;
+    database: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    void checkBackendHealth().then((status) => {
+      if (active) {
+        setBackendStatus({
+          reachable: status.reachable,
+          database: status.database,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [showPassword, setShowPassword] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
   const [serverError, setServerError] = React.useState<string | null>(null);
@@ -76,8 +96,8 @@ export default function LoginPage() {
 
   function applyDemoRole(role: UserRole) {
     setRoleHint(role);
-    setEmail(`${role.toLowerCase()}@riskpulse.demo`);
-    setPassword("RiskPulse#2026");
+    setEmail(`${role.toLowerCase()}@riskpulse.io`);
+    setPassword("Password123!");
     setFieldErrors({});
     setServerError(null);
   }
@@ -87,7 +107,13 @@ export default function LoginPage() {
       <CardHeader className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-xl">Sign in to RiskPulse</CardTitle>
-          <SyntheticDataBadge label="Demo Auth Ready" />
+          {backendStatus?.reachable ? (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-rp-success/30 bg-rp-success/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
+              Backend Live · DB {backendStatus.database}
+            </span>
+          ) : (
+            <SyntheticDataBadge label="Demo Auth Fallback" />
+          )}
         </div>
         <CardDescription>
           Access the financial risk monitoring and investigation console.

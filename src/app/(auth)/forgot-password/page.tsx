@@ -40,7 +40,11 @@ export default function ForgotPasswordPage() {
     setIsSubmitting(true);
     try {
       const response = await requestPasswordReset(parsed.data.email);
-      setResultMessage(response.message);
+      if (!response.accepted) {
+        setError(response.message);
+      } else {
+        setResultMessage(response.message);
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to request password reset.",

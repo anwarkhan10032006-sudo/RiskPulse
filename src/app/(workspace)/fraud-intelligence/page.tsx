@@ -2,11 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Lock, Network, ShieldAlert } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Fingerprint, Lock, Network, ShieldAlert } from "lucide-react";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { RiskBadge } from "@/components/shared/RiskBadge";
+import { SyntheticDataBadge } from "@/components/shared/SyntheticDataBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,23 +19,51 @@ import {
 } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { MODULE_INTEGRATION_POINTS } from "@/data/mock/integrations";
-import { fetchCustomerById } from "@/services/api/riskpulse";
+import { fetchCustomerById, fetchCustomers } from "@/services/api/riskpulse";
 import type { CustomerSummary } from "@/types/risk";
 
 function FraudIntelligenceContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const customerId = searchParams.get("customerId") ?? "";
   const investigationId = searchParams.get("investigationId") ?? "";
-  const { user } = useAuth();
+  const { user, appPrefs } = useAuth();
+
+  const [directory, setDirectory] = React.useState<CustomerSummary[]>([]);
   const [fetchedCustomer, setFetchedCustomer] =
     React.useState<CustomerSummary | null>(null);
+  const [isSynthetic, setIsSynthetic] = React.useState(false);
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchCustomers()
+      .then((res) => {
+        if (active) {
+          setDirectory(res.items);
+          setIsSynthetic(res.isSynthetic);
+        }
+      })
+      .catch(() => {
+        // Ignore directory preload error if unauthenticated
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     if (!customerId) return;
     let active = true;
-    void fetchCustomerById(customerId).then((res) => {
-      if (active) setFetchedCustomer(res.customer);
-    });
+    void fetchCustomerById(customerId)
+      .then((res) => {
+        if (active) {
+          setFetchedCustomer(res.customer);
+          setIsSynthetic(res.isSynthetic);
+        }
+      })
+      .catch(() => {
+        if (active) setFetchedCustomer(null);
+      });
     return () => {
       active = false;
     };
@@ -52,7 +81,7 @@ function FraudIntelligenceContent() {
         <PageHeader
           title="Fraud Intelligence & Investigation"
           description="Role-restricted investigation workbench."
-          badge={<Badge variant="warning">Restricted to Investigator & Admin</Badge>}
+          badge={<Badge variant="warning">Restricted to Investigator &amp; Admin</Badge>}
         />
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
@@ -61,8 +90,8 @@ function FraudIntelligenceContent() {
               Investigation Module Requires Investigator or Admin Role
             </p>
             <p className="mt-1 max-w-md text-xs text-rp-text-secondary">
-              Your active UI role is Analyst. Switch roles in the top-right user menu
-              to preview Investigator capabilities, or return to Customer Overview.
+              Your active role is Analyst. Sign in with an Investigator or Admin
+              account (or switch preview role in demo mode) to access investigations.
             </p>
             <Button asChild size="sm" className="mt-4">
               <Link href="/customers">Return to Customer Overview</Link>
@@ -78,51 +107,94 @@ function FraudIntelligenceContent() {
       <PageHeader
         title="Fraud Intelligence & Investigation"
         description="Shared integration host for Person 4's transaction monitoring, fraud network graph, attack replay, AI copilot, and case management."
-        badge={<Badge variant="info">Awaiting Person 4 Module</Badge>}
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="info">Branch Ready · Pending Merge</Badge>
+            {isSynthetic && appPrefs.showSyntheticBadges ? (
+              <SyntheticDataBadge />
+            ) : null}
+          </div>
+        }
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link href={customerId ? `/customers/${customerId}` : "/notifications"}>
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>{customerId ? "Back to Customer" : "Notifications Centre"}</span>
-            </Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link href={customerId ? `/customers/${customerId}` : "/notifications"}>
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{customerId ? "Back to Customer" : "Notifications Centre"}</span>
+              </Link>
+            </Button>
+            {customerId ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link
+                  href={`/customer-intelligence?customerId=${encodeURIComponent(customerId)}`}
+                >
+                  <Fingerprint className="h-3.5 w-3.5" />
+                  <span>Customer Intelligence (P3)</span>
+                </Link>
+              </Button>
+            ) : null}
+          </div>
         }
       />
 
-      {customer || investigationId ? (
-        <Card className="border-rp-primary/40">
-          <CardHeader className="flex flex-row items-center justify-between gap-4">
-            <div>
-              <CardTitle className="text-base">
-                Active Investigation Handoff{" "}
-                {investigationId ? `· ${investigationId}` : ""}
-              </CardTitle>
-              <CardDescription>
-                {customer
-                  ? `Subject: ${customer.name} (${customer.id})`
-                  : "Context carried from RiskPulse alert triage"}
-              </CardDescription>
-            </div>
+      <Card className="border-rp-primary/40">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="text-base">
+              Active Investigation Handoff{" "}
+              {investigationId ? `· ${investigationId}` : ""}
+            </CardTitle>
+            <CardDescription>
+              {customer
+                ? `Subject: ${customer.name} (${customer.id})`
+                : "Select a customer below or jump from Dashboard / Notifications"}
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Select investigation subject"
+              value={customerId}
+              onChange={(e) => {
+                const next = e.target.value;
+                const params = new URLSearchParams();
+                if (investigationId) params.set("investigationId", investigationId);
+                if (next) params.set("customerId", next);
+                const qs = params.toString();
+                router.replace(
+                  qs ? `/fraud-intelligence?${qs}` : "/fraud-intelligence",
+                );
+              }}
+              className="h-9 rounded-lg border border-rp-border bg-rp-sidebar px-3 text-xs text-rp-text"
+            >
+              <option value="">-- Select Subject --</option>
+              {directory.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.riskLevel})
+                </option>
+              ))}
+            </select>
             {customer ? (
               <RiskBadge level={customer.riskLevel} score={customer.riskScore} />
             ) : null}
-          </CardHeader>
+          </div>
+        </CardHeader>
+        {customer || investigationId ? (
           <CardContent className="text-xs text-rp-text-secondary">
-            Navigation handoff is wired. When Person 4 merges{" "}
-            <code className="text-rp-primary">src/features/transaction-monitoring/</code>{" "}
-            and <code className="text-rp-primary">src/features/investigation/</code>,
-            this route will render the live network graph, attack replay, and AI
-            copilot for the selected case without duplicating business logic.
+            Navigation handoff is wired. When{" "}
+            <code className="text-rp-primary">origin/Fraud-intelligence</code> is
+            merged, <code className="text-rp-primary">src/features/transaction-monitoring/</code>{" "}
+            and <code className="text-rp-primary">src/features/investigation/</code>{" "}
+            mount directly into this route without duplicating business logic.
           </CardContent>
-        </Card>
-      ) : null}
+        ) : null}
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Network className="h-4 w-4 text-rp-primary" />
-              <span>Expected Module Capabilities</span>
+              <span>Person 4 Module Capabilities</span>
             </CardTitle>
             <CardDescription>Owned by Person 4 (branch: Fraud-intelligence)</CardDescription>
           </CardHeader>
@@ -142,9 +214,9 @@ function FraudIntelligenceContent() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-rp-warning" />
-              <span>Integration Status & Dependency Note</span>
+              <span>Integration Status &amp; Dependency Note</span>
             </CardTitle>
-            <CardDescription>Phase 3 readiness & boundary verification</CardDescription>
+            <CardDescription>Branch boundary &amp; backend endpoint mapping</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-xs text-rp-text-secondary">
             <p>{moduleSpec?.notes}</p>

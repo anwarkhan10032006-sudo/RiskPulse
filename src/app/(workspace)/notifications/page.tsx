@@ -21,9 +21,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import {
+  connectAlertSocket,
   fetchAlerts,
   getRealtimeAlertStatus,
   updateAlertStatusRemote,
+  type RealtimeStatusInfo,
 } from "@/services/notifications";
 import type { AlertItem, AlertStatus, RiskLevel } from "@/types/risk";
 
@@ -44,7 +46,9 @@ export default function NotificationsPage() {
   const [priorityFilter, setPriorityFilter] = React.useState<RiskLevel | "all">("all");
   const [readFilter, setReadFilter] = React.useState<"all" | "unread" | "read">("all");
 
-  const realtimeStatus = React.useMemo(() => getRealtimeAlertStatus(), []);
+  const [realtimeStatus, setRealtimeStatus] =
+    React.useState<RealtimeStatusInfo>(() => getRealtimeAlertStatus());
+  const [actionError, setActionError] = React.useState<string | null>(null);
 
   const loadAlerts = React.useCallback(async () => {
     setLoading(true);
@@ -87,16 +91,46 @@ export default function NotificationsPage() {
     };
   }, []);
 
+  React.useEffect(() => {
+    return connectAlertSocket({
+      onStatusChange: setRealtimeStatus,
+      onAlertCreated: (incoming) => {
+        setAlerts((prev) =>
+          prev.some((a) => a.id === incoming.id) ? prev : [incoming, ...prev],
+        );
+        setIsSynthetic(false);
+      },
+      onAlertUpdated: (updated) => {
+        setAlerts((prev) =>
+          prev.map((a) => (a.id === updated.id ? updated : a)),
+        );
+      },
+    });
+  }, []);
+
   async function changeStatus(alertId: string, nextStatus: AlertStatus) {
+    setActionError(null);
+    const previous = alerts;
     setAlerts((prev) =>
       prev.map((item) =>
         item.id === alertId ? { ...item, status: nextStatus } : item,
       ),
     );
-    await updateAlertStatusRemote(alertId, nextStatus);
+    try {
+      await updateAlertStatusRemote(alertId, nextStatus);
+    } catch (err) {
+      setAlerts(previous);
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Unable to update alert status on backend.",
+      );
+    }
   }
 
   async function markAllRead() {
+    setActionError(null);
+    const previous = alerts;
     const unreadIds = alerts
       .filter((a) => a.status === "unread")
       .map((a) => a.id);
@@ -107,9 +141,18 @@ export default function NotificationsPage() {
       ),
     );
 
-    await Promise.all(
-      unreadIds.map((id) => updateAlertStatusRemote(id, "acknowledged")),
-    );
+    try {
+      await Promise.all(
+        unreadIds.map((id) => updateAlertStatusRemote(id, "acknowledged")),
+      );
+    } catch (err) {
+      setAlerts(previous);
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Unable to acknowledge all alerts on backend.",
+      );
+    }
   }
 
   const filteredAlerts = React.useMemo(() => {
@@ -198,7 +241,11 @@ export default function NotificationsPage() {
 
             <Badge
               variant={
-                realtimeStatus.state === "ready_for_socket_io" ? "info" : "neutral"
+                realtimeStatus.state === "connected"
+                  ? "success"
+                  : realtimeStatus.state === "ready_for_socket_io"
+                    ? "info"
+                    : "neutral"
               }
               className="gap-1.5"
             >
@@ -208,6 +255,15 @@ export default function NotificationsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {actionError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-rp-critical/40 bg-rp-critical/10 p-3 text-xs text-red-200"
+        >
+          {actionError}
+        </div>
+      ) : null}
 
       {filteredAlerts.length === 0 ? (
         <EmptyState
