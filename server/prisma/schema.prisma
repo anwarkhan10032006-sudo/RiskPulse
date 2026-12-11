@@ -1,0 +1,398 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum Role {
+  ADMIN
+  INVESTIGATOR
+  ANALYST
+}
+
+enum KycStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  FLAGGED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FLAGGED
+  BLOCKED
+  FAILED
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  INVESTIGATING
+  RESOLVED
+  FALSE_POSITIVE
+}
+
+enum CaseStatus {
+  OPEN
+  IN_PROGRESS
+  ESCALATED
+  CLOSED_CONFIRMED_FRAUD
+  CLOSED_FALSE_POSITIVE
+}
+
+// ============================================================================
+// MODELS (16 Core RiskPulse Entities)
+// ============================================================================
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(ANALYST)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  acknowledgedAlerts   FraudAlert[]           @relation("AcknowledgedBy")
+  resolvedAlerts       FraudAlert[]           @relation("ResolvedBy")
+  assignedCases        InvestigationCase[]    @relation("AssignedTo")
+  investigationNotes   InvestigationNote[]
+  investigatorFeedback InvestigatorFeedback[]
+  auditLogs            AuditLog[]
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model Customer {
+  id         String    @id @default(cuid())
+  externalId String    @unique
+  fullName   String
+  email      String    @unique
+  phone      String
+  kycStatus  KycStatus @default(PENDING)
+  riskScore  Float     @default(0)
+  riskLevel  RiskLevel @default(LOW)
+  isFlagged  Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  profile             CustomerProfile?
+  beneficiaries       Beneficiary[]
+  transactions        Transaction[]
+  devices             Device[]
+  sessions            CustomerSession[]
+  behaviourEvents     BehaviourEvent[]
+  riskAssessments     RiskAssessment[]
+  fraudAlerts         FraudAlert[]
+  sourceRelationships AccountRelationship[] @relation("SourceCustomer")
+  targetRelationships AccountRelationship[] @relation("TargetCustomer")
+  investigationCases  InvestigationCase[]
+
+  @@index([kycStatus])
+  @@index([riskLevel])
+  @@index([isFlagged])
+}
+
+model CustomerProfile {
+  id                       String    @id @default(cuid())
+  customerId               String    @unique
+  address                  String?
+  city                     String?
+  country                  String?
+  occupation               String?
+  expectedMonthlyVolume    Float     @default(0)
+  averageTransactionAmount Float     @default(0)
+  preferredCurrency        String    @default("INR")
+  lastProfileChangeAt      DateTime?
+  updatedAt                DateTime  @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+}
+
+model Beneficiary {
+  id            String   @id @default(cuid())
+  customerId    String
+  name          String
+  accountNumber String
+  bankCode      String
+  relationship  String?
+  isVerified    Boolean  @default(false)
+  addedAt       DateTime @default(now())
+
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([customerId])
+  @@index([accountNumber, bankCode])
+}
+
+model Transaction {
+  id            String            @id @default(cuid())
+  customerId    String
+  beneficiaryId String?
+  deviceId      String?
+  amount        Float
+  currency      String            @default("INR")
+  channel       String
+  status        TransactionStatus @default(PENDING)
+  ipAddress     String?
+  location      String?
+  country       String?
+  latitude      Float?
+  longitude     Float?
+  riskScore     Float?
+  riskLevel     RiskLevel?
+  timestamp     DateTime          @default(now())
+
+  customer       Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  beneficiary    Beneficiary?    @relation(fields: [beneficiaryId], references: [id], onDelete: SetNull)
+  device         Device?         @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  riskAssessment RiskAssessment?
+  fraudAlerts    FraudAlert[]
+
+  @@index([customerId])
+  @@index([beneficiaryId])
+  @@index([deviceId])
+  @@index([status])
+  @@index([riskLevel])
+  @@index([timestamp])
+}
+
+model Device {
+  id              String   @id @default(cuid())
+  customerId      String
+  fingerprintHash String   @unique
+  deviceName      String?
+  os              String?
+  browser         String?
+  isTrusted       Boolean  @default(false)
+  firstSeenAt     DateTime @default(now())
+  lastSeenAt      DateTime @default(now())
+
+  customer        Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  signatures      DeviceSignature[]
+  sessions        CustomerSession[]
+  transactions    Transaction[]
+  behaviourEvents BehaviourEvent[]
+
+  @@index([customerId])
+}
+
+model DeviceSignature {
+  id           String    @id @default(cuid())
+  deviceId     String
+  publicKey    String
+  algorithm    String    @default("ECDSA-P256")
+  isActive     Boolean   @default(true)
+  registeredAt DateTime  @default(now())
+  revokedAt    DateTime?
+
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId])
+  @@index([isActive])
+}
+
+model CustomerSession {
+  id         String   @id @default(cuid())
+  customerId String
+  deviceId   String?
+  tokenHash  String
+  ipAddress  String?
+  userAgent  String?
+  location   String?
+  startedAt  DateTime @default(now())
+  expiresAt  DateTime
+  isActive   Boolean  @default(true)
+
+  customer        Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  device          Device?          @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  behaviourEvents BehaviourEvent[]
+
+  @@index([customerId])
+  @@index([deviceId])
+  @@index([isActive])
+}
+
+// Privacy rule: NEVER store passwords or raw keystrokes in metadata or any field.
+model BehaviourEvent {
+  id             String   @id @default(cuid())
+  customerId     String
+  sessionId      String?
+  deviceId       String?
+  eventType      String
+  actionCategory String
+  durationMs     Int?
+  metadata       Json?
+  timestamp      DateTime @default(now())
+
+  customer Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  session  CustomerSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  device   Device?          @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([customerId])
+  @@index([sessionId])
+  @@index([deviceId])
+  @@index([eventType])
+  @@index([timestamp])
+}
+
+model RiskAssessment {
+  id                 String    @id @default(cuid())
+  customerId         String
+  transactionId      String?   @unique
+  riskScore          Float
+  riskLevel          RiskLevel
+  triggeredSignals   Json
+  explanations       Json
+  modelUsed          String    @default("RULE_ENGINE_V1")
+  supportingEventIds String[]
+  createdAt          DateTime  @default(now())
+
+  customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  fraudAlerts FraudAlert[]
+
+  @@index([customerId])
+  @@index([riskLevel])
+  @@index([createdAt])
+}
+
+model FraudAlert {
+  id               String      @id @default(cuid())
+  customerId       String
+  riskAssessmentId String?
+  transactionId    String?
+  title            String
+  description      String
+  riskScore        Float
+  riskLevel        RiskLevel
+  status           AlertStatus @default(OPEN)
+  acknowledgedById String?
+  resolvedById     String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  customer       Customer               @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  riskAssessment RiskAssessment?        @relation(fields: [riskAssessmentId], references: [id], onDelete: SetNull)
+  transaction    Transaction?           @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  acknowledgedBy User?                  @relation("AcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  resolvedBy     User?                  @relation("ResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  feedback       InvestigatorFeedback[]
+
+  @@index([customerId])
+  @@index([riskAssessmentId])
+  @@index([transactionId])
+  @@index([status])
+  @@index([riskLevel])
+  @@index([acknowledgedById])
+  @@index([resolvedById])
+  @@index([createdAt])
+}
+
+model AccountRelationship {
+  id               String   @id @default(cuid())
+  sourceCustomerId String
+  targetCustomerId String
+  relationshipType String
+  sharedAttribute  String
+  confidenceScore  Float
+  detectedAt       DateTime @default(now())
+
+  sourceCustomer Customer @relation("SourceCustomer", fields: [sourceCustomerId], references: [id], onDelete: Cascade)
+  targetCustomer Customer @relation("TargetCustomer", fields: [targetCustomerId], references: [id], onDelete: Cascade)
+
+  @@index([sourceCustomerId])
+  @@index([targetCustomerId])
+  @@index([relationshipType])
+}
+
+model InvestigationCase {
+  id           String     @id @default(cuid())
+  caseNumber   String     @unique
+  customerId   String
+  assignedToId String?
+  title        String
+  summary      String
+  status       CaseStatus @default(OPEN)
+  priority     RiskLevel
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  customer   Customer               @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignedTo User?                  @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  notes      InvestigationNote[]
+  feedback   InvestigatorFeedback[]
+
+  @@index([customerId])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([priority])
+}
+
+model InvestigationNote {
+  id        String   @id @default(cuid())
+  caseId    String
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+
+  case   InvestigationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  author User              @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@index([authorId])
+}
+
+model InvestigatorFeedback {
+  id             String   @id @default(cuid())
+  caseId         String?
+  alertId        String?
+  investigatorId String
+  isTruePositive Boolean
+  reason         String
+  createdAt      DateTime @default(now())
+
+  case         InvestigationCase? @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  alert        FraudAlert?        @relation(fields: [alertId], references: [id], onDelete: SetNull)
+  investigator User               @relation(fields: [investigatorId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@index([alertId])
+  @@index([investigatorId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entityType String
+  entityId   String
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
