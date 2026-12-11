@@ -27,21 +27,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
 import { BehaviouralAndAtoPanel } from "@/features/customer-intelligence/components/behaviour/BehaviouralAndAtoPanel";
 import { FaceAndLivenessPanel } from "@/features/customer-intelligence/components/biometrics/FaceAndLivenessPanel";
 import { DeviceAndSignaturePanel } from "@/features/customer-intelligence/components/devices/DeviceAndSignaturePanel";
 import { ModuleCapabilityStatus } from "@/features/customer-intelligence/components/ModuleCapabilityStatus";
 import { CustomerOnboardingPanel } from "@/features/customer-intelligence/components/onboarding/CustomerOnboardingPanel";
-import { PROPOSED_PERSON2_ENDPOINTS } from "@/features/customer-intelligence/data/syntheticFoundation";
 import { evaluateAccountTakeoverRisk } from "@/features/customer-intelligence/services/atoCorrelation";
 import {
   analyzeBehaviouralDrift,
@@ -986,52 +977,6 @@ export function CustomerIntelligenceWorkspace() {
               </Card>
             </div>
           ) : null}
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                Person 2 Backend API Contracts (Adapter-Ready)
-              </CardTitle>
-              <CardDescription>
-                Client logic runs independently via isolated adapters while awaiting{" "}
-                <code className="text-rp-primary">origin/Backend</code>
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Method</TableHead>
-                    <TableHead>Proposed Path</TableHead>
-                    <TableHead>Domain</TableHead>
-                    <TableHead>Purpose</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {PROPOSED_PERSON2_ENDPOINTS.map((ep) => (
-                    <TableRow key={ep.id}>
-                      <TableCell>
-                        <Badge variant="info">{ep.method}</Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-rp-text">
-                        {ep.path}
-                      </TableCell>
-                      <TableCell className="capitalize text-xs text-rp-text-secondary">
-                        {ep.domain}
-                      </TableCell>
-                      <TableCell className="text-xs text-rp-text-secondary">
-                        {ep.purpose}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="warning">Adapter Fallback</Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
         </div>
       ) : null}
 
