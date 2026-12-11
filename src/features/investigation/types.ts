@@ -46,6 +46,8 @@ export type SharedAttributeType =
   | "beneficiary"
   | "funding_source";
 
+export type RelationshipStrength = "strong" | "moderate" | "weak";
+
 export interface CrossAccountLink {
   id: string;
   sourceAccountId: string;
@@ -55,6 +57,7 @@ export interface CrossAccountLink {
   /** Masked identifier only (never expose raw secrets or full PII). */
   attributeValueMasked: string;
   confidence: number;
+  strength?: RelationshipStrength;
   riskLevel: RiskLevel;
   detectedAt: string;
   isSynthetic?: boolean;
@@ -115,6 +118,7 @@ export interface AttackReplayEvent {
   description: string;
   riskDelta: number;
   cumulativeRiskScore: number;
+  evidenceSource?: string;
   metadata: Record<string, string | number>;
 }
 
@@ -145,6 +149,8 @@ export interface VerificationRecommendation {
   targetAccountId: string;
   customerId: string;
   transactionId?: string;
+  caseId?: string;
+  confidence?: number;
   recommendedAction: VerificationActionType;
   rationale: string;
   priority: RiskLevel;
@@ -158,7 +164,11 @@ export interface CopilotMessage {
   id: string;
   role: "investigator" | "assistant";
   content: string;
+  facts?: string[];
+  inferences?: string[];
+  recommendations?: string[];
   citedIds?: string[];
+  mode?: "llm_proxy" | "local_evidence_synthesis";
   timestamp: string;
   /** Copilot outputs are strictly advisory and require investigator verification. */
   isAdvisory: true;
@@ -168,6 +178,13 @@ export interface CopilotQueryPayload {
   caseId?: string;
   customerId?: string;
   prompt: string;
+  contextSnapshot?: {
+    caseSummary?: string;
+    transactionIds?: string[];
+    linkedAccounts?: string[];
+    indicators?: string[];
+    replayEvents?: string[];
+  };
 }
 
 export interface CopilotQueryResponse {
