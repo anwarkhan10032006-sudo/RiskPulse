@@ -112,7 +112,7 @@ Create a new **Web Service** on [Render](https://render.com) connected to this r
 | `DIRECT_URL` | Neon **direct** URI (`...neon.tech/neondb?sslmode=require`) |
 | `JWT_SECRET` | Strong 32+ character random secret (`openssl rand -hex 32`) |
 | `JWT_EXPIRES_IN` | `1d` |
-| `CORS_ORIGIN` | Comma-separated frontend URLs (e.g., `http://localhost:5173,https://your-frontend.vercel.app`) |
+| `CORS_ORIGIN` | Comma-separated frontend URLs (e.g., `http://localhost:3000,https://your-frontend.vercel.app`) |
 
 *(Render automatically injects `PORT`.)*
 
