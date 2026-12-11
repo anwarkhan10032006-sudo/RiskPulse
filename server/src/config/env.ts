@@ -31,9 +31,15 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+const parsedOrigins = parsed.data.CORS_ORIGIN.split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+if (!isProduction && !parsedOrigins.includes('http://localhost:3000')) {
+  parsedOrigins.push('http://localhost:3000');
+}
+
 export const env = {
   ...parsed.data,
-  corsOrigins: parsed.data.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim().replace(/\/+$/, ''))
-    .filter(Boolean),
+  corsOrigins: Array.from(new Set(parsedOrigins)),
 };

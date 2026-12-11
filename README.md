@@ -1,158 +1,237 @@
 # RiskPulse — Real-Time Fraudulent Behaviour Detection & Investigation Platform
 
-RiskPulse is an explainable, real-time financial fraud detection, customer intelligence, cross-account network analysis, and investigation case management platform. It integrates a **Next.js 16 + React 19** analyst workbench with a **Node.js + Express + TypeScript + Prisma + PostgreSQL + Socket.IO** backend engine.
+RiskPulse is a full-stack financial fraud monitoring, behavioural intelligence, cryptographic device assurance, cross-account network analysis, and investigation case management platform built with **Next.js 16 (App Router)** in `client/` and **Node.js + Express + TypeScript + Prisma + Neon PostgreSQL + Socket.IO** in `server/`.
+
+For a deep-dive technical walkthrough of how every feature works and step-by-step UI + API testing recipes, see **[`about_features.md`](./about_features.md)**.
 
 ---
 
-## 1. Overview & Architectural Principles
+## 1. System Overview & Full-Stack Architecture
 
-1. **Explainable Multi-Signal Risk Indicators (Not Black-Box Verdicts):** Transactions receive a `0–100` risk score (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`) paired with itemized `triggeredSignals` and human-readable `explanations` framed as probabilistic risk indicators—never standalone proof of fraud.
-2. **Investigative Network Graphs (Not Standalone Proof):** Cross-account relationship graphs surface stored and dynamically discovered links across shared devices, IP addresses, and beneficiary accounts with an explicit `isStandaloneProofOfFraud: false` disclaimer.
-3. **Privacy-First Telemetry & Cryptographic Device Identity:** Behavioural ingestion rejects sensitive fields (`password`, `keystroke`, `typedText`, `pin`, `cvv`), and device verification uses **ECDSA P-256 + SHA-256** (`publicKey` PEM only—private `CryptoKey` handles stay non-extractable on the client).
-4. **Role-Based Access Control & Auditability:** Protected REST endpoints and Socket.IO connections enforce Bearer JWT authentication and RBAC (`ADMIN`, `INVESTIGATOR`, `ANALYST`), logging security-sensitive actions to `AuditLog`.
-
----
-
-## 2. Technology Stack
-
-### Frontend (Root `src/`)
-- **Framework:** Next.js 16 (App Router), React 19, TypeScript (`strict: true`)
-- **Styling & UI:** Tailwind CSS v4, Radix UI (`dialog`, `dropdown-menu`, `slot`), Lucide Icons, Recharts
-- **Client Integration:** `zod`, `socket.io-client`, Web Crypto API (`ECDSA P-256`, `SHA-256`), MediaDevices API, IndexedDB, centralized `apiClient` (`src/services/api/client.ts`)
-
-### Backend (`server/`)
-- **Runtime & Framework:** Node.js, Express 4, TypeScript 5, `tsx`
-- **Database & ORM:** PostgreSQL (Neon pooled `DATABASE_URL` + `DIRECT_URL`), Prisma 6 (`16` core models, `6` enums)
-- **Security & Validation:** `helmet`, `cors`, `morgan`, `bcryptjs` (12 salt rounds), `jsonwebtoken` (Bearer JWT + RBAC), `zod`, Node `crypto.verify`
-- **Real-Time & API Docs:** `socket.io` (JWT handshake), OpenAPI 3.0.3 + Swagger UI (`/api/docs`)
-
----
-
-## 3. Integrated Capabilities Across All Four Modules
-
-- **Core Frontend & Auth (`Frontend` – Person 1):**
-  - `/login`, `/register`, `/forgot-password` with Zod validation, live backend health indicator, Bearer JWT storage, and role context (`Admin`, `Investigator`, `Analyst`).
-  - `/dashboard`: Real-time KPIs, overall risk index, detection stats, Recharts trends & distribution charts, recent alerts, and recent cases.
-  - `/customers` & `/customers/[id]`: Searchable, filterable, sortable directory, quick-inspect drawer, explainable risk indicators, and activity timeline.
-  - `/notifications`: Priority/read filtering, acknowledge/resolve actions (RBAC-enforced), and live Socket.IO alert updates (`alert:created`, `alert:updated`).
-  - `/reports`: Date-range (`7d`, `30d`, `90d`) & risk filtering, charts, customer risk table, and CSV/JSON export.
-  - `/profile` & `/settings`: Profile/password validation forms, notification/table preferences, and Admin governance view.
-- **Customer Intelligence & Security (`Customer-intelligence` – Person 3, `/customer-intelligence`):**
-  - Customer onboarding (`POST /api/customers`) with Zod validation, file type/size checks, client `SHA-256` document digest, verification progress, and suspicious onboarding indicators.
-  - Customer information updates (`PATCH /api/customers/:id`, RBAC-protected).
-  - Non-invasive permitted device intelligence (`GET /api/devices/:customerId`, `POST /api/devices/register`) & real client **Web Crypto ECDSA P-256** non-extractable keys stored in IndexedDB with server-side DER signature verification (`POST /api/devices/verify`).
-  - Consent-based camera face presence detection, prototype heuristic liveness & static-frame presentation checks, and Manual Verification Fallback (explicitly distinguishing presence from automated identity recognition).
-  - Privacy-safe behavioural telemetry (`POST /api/behaviour/events`, `GET /api/behaviour/:customerId/analysis`), drift charts, and multi-signal Account Takeover (ATO) correlation exporting `CustomerIntelligenceSignalSummary` for Person 4.
-- **Fraud Intelligence & Investigation (`Fraud-intelligence` – Person 4, `/fraud-intelligence`):**
-  - Live transaction monitoring (`GET /api/transactions`, `GET /api/transactions/:id`) with risk indicators and detail drawer.
-  - Case management (`GET/PATCH /api/cases`, `POST /api/cases/:id/notes`, `POST /api/cases/:id/feedback`) enriched with Person 3's `CustomerIntelligenceSignalSummary`.
-  - Cross-account linkage & interactive fraud network graph (`GET /api/network/:customerId`).
-  - Verification recommendations, mule cluster analysis, attack replay timeline, and AI Investigation Copilot (with clearly labelled synthetic/local fallback where backend endpoints are absent).
-
----
-
-## 4. Environment Configuration
-
-### Root Frontend (`.env.local` from `.env.example`)
-```env
-NEXT_PUBLIC_API_BASE_URL=http://localhost:5000/api
-NEXT_PUBLIC_WS_URL=http://localhost:5000
-NEXT_PUBLIC_ENABLE_DEMO_DATA=true
+```text
++------------------------------------------------------------------------------+
+|                   Next.js 16 + React 19 Client (client/ :3000)               |
+|  Collapsible Executive Shell · Live Socket.IO Indicator · Recharts Analytics |
+|  client/src/lib/apiClient.ts (Bearer JWT) · client/src/lib/socket.ts         |
++--------------------------------------+---------------------------------------+
+                                       |
+               REST (/api/*)           |           Socket.IO (JWT Handshake)
+               Authorization: Bearer   |           alert:created / alert:updated
+                                       v
++------------------------------------------------------------------------------+
+|               Express + TypeScript + Socket.IO API (server/ :5000)           |
+|                                                                              |
+|  Security Layer: Helmet (scoped Swagger CSP), CORS, Morgan, JWT + RBAC, Zod |
+|  Domain Routers: Auth, Customers, Devices, Behaviour, Transactions, Alerts,  |
+|                  Network, Mules, Risk Engine, Simulator, Audit, Analytics,   |
+|                  Cases, Copilot, Dashboard, OpenAPI Docs                     |
+|  Risk Engine:    weights.config.ts · signals.ts · anomaly.detector.ts        |
+|                  -> scorer.ts (0–100 score + RiskAssessment + FraudAlert)    |
++--------------------------------------|---------------------------------------+
+                                       | Prisma ORM (Pooled Runtime + Direct DDL)
+                                       v
++------------------------------------------------------------------------------+
+|                      Neon PostgreSQL (16 Relational Models)                  |
++------------------------------------------------------------------------------+
 ```
-- `NEXT_PUBLIC_ENABLE_DEMO_DATA=true` enables clearly labelled `Synthetic Demo Data` fallback when the backend is unreachable (never hiding `400/401/403/404/409` backend responses).
 
-### Backend (`server/.env` from `server/.env.example`)
+### Core Engineering Principles
+- **Explainable Risk Indicators:** Every transaction score (`0–100`) stores itemized `triggeredSignals` and human-readable `explanations` explicitly framed as probabilistic indicators—not standalone proof of fraud.
+- **Privacy-First Behavioural Telemetry:** Zod recursive validation rejects sensitive keys (`password`, `keystroke`, `typedText`, `pin`, `cvv`) before persistence.
+- **Public-Key-Only Cryptographic Verification:** Device challenge verification uses Node `crypto.verify` (SHA-256 ECDSA P-256 / RSA) storing PEM public keys only—never private keys.
+- **RBAC & Immutable Audit Trail:** All protected endpoints and WebSocket connections require JWT authentication (`ADMIN`, `INVESTIGATOR`, `ANALYST`), recording key operations in `AuditLog`.
+
+---
+
+## 2. Unified Directory Structure
+
+```text
+RiskPulse/
+├── client/                              # Next.js 16 + React 19 Frontend
+│   ├── src/
+│   │   ├── app/
+│   │   │   ├── (auth)/                  # /login, /register, /forgot-password
+│   │   │   └── (workspace)/             # /dashboard, /customers, /customers/[id],
+│   │   │                                # /notifications, /reports, /customer-intelligence,
+│   │   │                                # /fraud-intelligence, /fraud-network, /money-mule,
+│   │   │                                # /copilot, /simulator, /analytics, /audit-compliance,
+│   │   │                                # /profile, /settings
+│   │   ├── components/                  # layout/ (AppShell, Sidebar, TopNav), shared/, ui/
+│   │   ├── config/                      # env.ts, navigation.ts
+│   │   ├── features/
+│   │   │   ├── alerts/                  # Alert APIs + real-time exports
+│   │   │   ├── auth/                    # AuthContext + authService
+│   │   │   ├── cases/                   # CaseManagementView, CaseDetailPanel, useCases
+│   │   │   ├── customer-intelligence/   # Onboarding, ECDSA devices, biometrics, behaviour/ATO
+│   │   │   ├── dashboard/               # KpiCard, DashboardCharts, ReportsCharts
+│   │   │   ├── fraud-intelligence/      # Workbench, network, mules, linkage, replay, copilot
+│   │   │   ├── simulator/               # AttackSimulatorView
+│   │   │   └── transaction-monitoring/  # Live transaction ledger & detail drawer
+│   │   ├── hooks/
+│   │   ├── lib/
+│   │   │   ├── apiClient.ts             # Centralized Bearer JWT HTTP client + 401 handling
+│   │   │   ├── socket.ts                # Centralized Socket.IO client (NEXT_PUBLIC_SOCKET_URL)
+│   │   │   └── utils.ts
+│   │   ├── services/api/riskpulse.ts    # Domain API mappers & calls
+│   │   └── types/
+│   ├── .env.example
+│   ├── next.config.ts
+│   ├── package.json
+│   └── tsconfig.json
+├── server/                              # Express + Prisma + Socket.IO Backend
+│   ├── prisma/
+│   │   ├── schema.prisma                # 16 PostgreSQL models, 6 enums, Neon pooling
+│   │   └── seed.ts                      # Optional manual dev seeder (never auto-run)
+│   ├── scripts/
+│   │   ├── verify-e2e.ts                # 34-check full-feature REST + Socket.IO E2E suite
+│   │   └── verify-advanced-platform.ts
+│   ├── src/
+│   │   ├── config/                      # env.ts, prisma.ts
+│   │   ├── controllers/                 # Modular HTTP controllers
+│   │   ├── docs/openapi.ts              # OpenAPI 3.0.3 JSON & Swagger UI (/api/docs)
+│   │   ├── middleware/                  # auth, error, validate
+│   │   ├── risk-engine/                 # weights.config, signals, anomaly.detector, scorer
+│   │   ├── routes/                      # Express domain routers mounted under /api
+│   │   ├── services/                    # Prisma transactions & business logic
+│   │   ├── sockets/alert.socket.ts      # JWT handshake + alerts/role rooms
+│   │   ├── types/shared.ts              # Standalone DTOs & API response envelopes
+│   │   ├── utils/                       # ApiError, jwt
+│   │   ├── validators/                  # Zod schemas & privacy guards
+│   │   ├── app.ts                       # Express app (GET /, /api, Helmet, CORS, errors)
+│   │   └── server.ts                    # HTTP + Socket.IO bootstrap & graceful shutdown
+│   ├── .env.example
+│   ├── package.json
+│   └── tsconfig.json
+├── .gitignore                           # Ignores all .env* (except .env.example), builds, deps
+├── package.json                         # Root convenience scripts (dev/build/typecheck)
+├── README.md
+└── about_features.md
+```
+
+---
+
+## 3. Tech Stack & Security Controls
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend (`client/`)** | Next.js 16.5 (Turbopack), React 19, TypeScript, Tailwind CSS v4, Radix UI, Recharts, Lucide Icons, Zod, `socket.io-client` |
+| **Backend (`server/`)** | Node.js >= 20.9, Express 4, TypeScript 5 (`strict`), Prisma 6, Neon PostgreSQL, Socket.IO 4, Zod |
+| **Security Controls** | Helmet HTTP headers (with route-scoped CSP on `/api/docs`), strict CORS allowlist, `bcryptjs` (12 salt rounds), Bearer JWT + RBAC (`ADMIN`, `INVESTIGATOR`, `ANALYST`), ECDSA P-256 / RSA `crypto.verify` (public keys only), recursive sensitive-key rejection (`password`/`keystroke`/`typedText`/`pin`/`cvv`), `AuditLog` tracking |
+
+---
+
+## 4. Local Development Setup & Environment Variables
+
+### 1. Configure Environment Files
+
+**Backend (`server/.env`)** — copy from `server/.env.example`:
 ```env
 PORT=5000
 NODE_ENV=development
-DATABASE_URL="postgresql://USER:PASSWORD@HOST/neondb?sslmode=require&pgbouncer=true"
-DIRECT_URL="postgresql://USER:PASSWORD@HOST/neondb?sslmode=require"
+DATABASE_URL="postgresql://user:pass@ep-your-project-pooler.region.aws.neon.tech/neondb?sslmode=require&pgbouncer=true"
+DIRECT_URL="postgresql://user:pass@ep-your-project.region.aws.neon.tech/neondb?sslmode=require"
 JWT_SECRET="replace-with-a-strong-32-plus-char-secret-key"
 JWT_EXPIRES_IN="1d"
-CORS_ORIGIN="http://localhost:3000,http://localhost:5173"
+CORS_ORIGIN="http://localhost:3000"
 ```
 
----
+**Frontend (`client/.env.local`)** — copy from `client/.env.example`:
+```env
+NEXT_PUBLIC_API_URL=http://localhost:5000/api
+NEXT_PUBLIC_SOCKET_URL=http://localhost:5000
+```
 
-## 5. Local Development, Database & Seed Setup
-
-### 1. Start the Backend & PostgreSQL (`server/`)
+### 2. Install Dependencies & Sync Database
 ```bash
+# From RiskPulse/ repository root
+npm run install:all
+
+# Generate Prisma Client and push schema to Neon PostgreSQL
 cd server
-cp .env.example .env
-# Set DATABASE_URL and DIRECT_URL for PostgreSQL / Neon
-npm install
 npm run prisma:generate
 npm run prisma:push
-npm run seed
-npm run dev
 ```
-- Health Check: `http://localhost:5000/api/health`
-- Interactive Swagger UI: `http://localhost:5000/api/docs`
-- OpenAPI 3.0.3 JSON: `http://localhost:5000/api/docs.json`
 
-### 2. Start the Frontend (repo root)
+### 3. Start Both Servers (One Command or Separate Terminals)
 ```bash
-npm install
-cp .env.example .env.local
+# One-command startup (runs Express API :5000 + Next.js client :3000 concurrently)
 npm run dev
 ```
-Open `http://localhost:3000` in your browser.
+Or run them in two separate terminals:
+```bash
+# Terminal 1 — Express + Socket.IO API (http://localhost:5000)
+npm run dev:server
 
-### Seeded Staff Demo Credentials (`npm run seed`)
-| Role | Email | Password |
+# Terminal 2 — Next.js Frontend (http://localhost:3000)
+npm run dev:client
+```
+
+### 4. Root Convenience Scripts
+| Script | Action |
+| :--- | :--- |
+| `npm run dev` | Starts both `server/` (`:5000`) and `client/` (`:3000`) concurrently |
+| `npm run install:all` | Installs dependencies in both `client/` and `server/` |
+| `npm run dev:server` | Starts backend dev server (`tsx watch src/server.ts`) |
+| `npm run dev:client` | Starts Next.js frontend dev server on port `3000` |
+| `npm run build:server` | Compiles backend TypeScript to `server/dist/` |
+| `npm run build:client` | Builds optimized Next.js production bundle |
+| `npm run typecheck:server` | Runs `tsc --noEmit` inside `server/` |
+| `npm run typecheck:client` | Runs `tsc --noEmit` inside `client/` |
+
+*(Optional: for local demos only, run `npm run seed:server` to populate `[SYNTHETIC DEMO]` data. The seeder never executes automatically on `build` or `start`.)*
+
+---
+
+## 5. REST API & Socket.IO Reference
+
+- **Root Status:** `GET http://localhost:5000/`
+- **Health Check:** `GET http://localhost:5000/api/health`
+- **Interactive Swagger UI:** `GET http://localhost:5000/api/docs`
+- **OpenAPI 3.0.3 JSON:** `GET http://localhost:5000/api/docs.json`
+
+### Core Endpoint Summary
+
+| Domain | Endpoints | Auth / RBAC |
 | :--- | :--- | :--- |
-| `ADMIN` | `admin@riskpulse.io` | `Password123!` |
-| `INVESTIGATOR` | `investigator@riskpulse.io` | `Password123!` |
-| `ANALYST` | `analyst@riskpulse.io` | `Password123!` |
+| **System & Docs** | `GET /`, `GET /api/health`, `GET /api/docs`, `GET /api/docs.json` | Public |
+| **Auth** | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` | Register/Login Public; `/me` JWT |
+| **Customers** | `POST/GET /api/customers`, `GET/PATCH /api/customers/:id`, `GET /api/customers/:id/activity`, `/risk`, `/transactions`, `POST /api/customers/:id/beneficiaries` | JWT (`PATCH` requires `ADMIN`/`INVESTIGATOR`) |
+| **Devices** | `POST /api/devices/register`, `POST /api/devices/verify`, `GET /api/devices/:customerId`, `GET /api/devices/:deviceId/activity` | JWT |
+| **Behaviour** | `POST /api/behaviour/events`, `GET /api/behaviour/:customerId`, `GET /api/behaviour/:customerId/analysis` | JWT |
+| **Transactions** | `POST/GET /api/transactions`, `GET /api/transactions/:id` | JWT |
+| **Alerts** | `GET /api/alerts`, `GET /api/alerts/history`, `GET /api/alerts/:id`, `PATCH /api/alerts/:id/acknowledge`, `PATCH /api/alerts/:id/resolve` | JWT (`resolve` requires `ADMIN`/`INVESTIGATOR`) |
+| **Network & Mules** | `GET /api/network/:customerId`, `GET /api/mules/*` | JWT |
+| **Cases** | `GET/POST /api/cases`, `GET/PATCH /api/cases/:id`, `POST /api/cases/:id/notes`, `POST /api/cases/:id/feedback` | JWT (`PATCH`/feedback require `ADMIN`/`INVESTIGATOR`) |
+| **Dashboard & Platform** | `GET /api/dashboard/overview`, `/risk-distribution`, `/transaction-trends`, `/recent-alerts`, `/activity`, plus `/api/analytics`, `/api/audit`, `/api/copilot`, `/api/risk-engine`, `/api/simulator` | JWT |
 
-Seeded `[SYNTHETIC DEMO]` customer personas include normal retail users (`DEMO-CUST-001`, `DEMO-CUST-002`), a 3-node mule-ring cluster (`DEMO-CUST-003`..`005`), and a `CRITICAL` impossible-travel takeover (`DEMO-CUST-006` with active case `CASE-2026-9001`).
-
----
-
-## 6. Backend API & Socket.IO Reference
-
-All protected routes require `Authorization: Bearer <token>`.
-
-- **System:** `GET /api/health`, `GET /api/docs`, `GET /api/docs.json`
-- **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- **Customers:** `POST /api/customers`, `GET /api/customers`, `GET /api/customers/:id`, `PATCH /api/customers/:id` (`ADMIN`, `INVESTIGATOR`), `GET /api/customers/:id/activity`, `GET /api/customers/:id/risk`, `GET /api/customers/:id/transactions`, `POST /api/customers/:id/beneficiaries`
-- **Devices & Signatures:** `POST /api/devices/register`, `POST /api/devices/verify`, `GET /api/devices/:customerId`, `GET /api/devices/:deviceId/activity`
-- **Behaviour:** `POST /api/behaviour/events`, `GET /api/behaviour/:customerId`, `GET /api/behaviour/:customerId/analysis`
-- **Transactions:** `POST /api/transactions`, `GET /api/transactions`, `GET /api/transactions/:id`
-- **Alerts:** `GET /api/alerts`, `GET /api/alerts/history`, `GET /api/alerts/:id`, `PATCH /api/alerts/:id/acknowledge` (`ADMIN`, `INVESTIGATOR`, `ANALYST`), `PATCH /api/alerts/:id/resolve` (`ADMIN`, `INVESTIGATOR`)
-- **Network & Cases:** `GET /api/network/:customerId`, `GET /api/cases`, `POST /api/cases`, `GET /api/cases/:id`, `PATCH /api/cases/:id` (`ADMIN`, `INVESTIGATOR`), `POST /api/cases/:id/notes`, `POST /api/cases/:id/feedback` (`ADMIN`, `INVESTIGATOR`)
-- **Dashboard:** `GET /api/dashboard/overview`, `GET /api/dashboard/risk-distribution`, `GET /api/dashboard/transaction-trends`, `GET /api/dashboard/recent-alerts`, `GET /api/dashboard/activity`
-- **Socket.IO:** Connect to `NEXT_PUBLIC_WS_URL` (`auth: { token }`) for `socket:connected`, `alert:created`, and `alert:updated`.
+### Socket.IO Events (`NEXT_PUBLIC_SOCKET_URL`)
+Connect with `{ auth: { token: jwtToken } }`:
+- `socket:connected`: Confirms rooms joined (`alerts`, `role:<ROLE>`).
+- `alert:created`: Emitted in real time when a transaction scores `>= 60`.
+- `alert:updated`: Emitted when an alert is acknowledged or resolved.
 
 ---
 
-## 7. Verification & Testing Commands
+## 6. Cloud Deployment Guide (Neon + Render + Vercel)
 
-### Frontend (repo root)
-```bash
-npm run typecheck   # tsc --noEmit
-npm run lint        # eslint .
-npm run build       # next build
-```
-Run Person 3 unit tests (including real Web Crypto ECDSA P-256 + Node DER verification):
-```bash
-node --import ./src/features/customer-intelligence/__tests__/registerAlias.mjs --test src/features/customer-intelligence/__tests__/customerIntel.test.ts
-```
+### 1. Database — Neon PostgreSQL
+1. Create a Neon project and copy both the **Pooled** (`-pooler` + `?sslmode=require&pgbouncer=true`) and **Direct** (`?sslmode=require`) URIs.
+2. Push schema from your machine once: `cd server && npm run prisma:push`.
 
-### Backend (`server/`)
-```bash
-cd server
-npx tsc --noEmit
-npm run build
-npm run verify:e2e   # Requires running backend + seeded PostgreSQL
-```
+### 2. Backend — Render Web Service (Free Tier)
+- **Root Directory:** `server`
+- **Runtime:** `Node`
+- **Build Command:** `npm install && npx prisma generate && npm run build`
+- **Start Command:** `npm start`
+- **Environment Variables:** `NODE_ENV=production`, `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET` (32+ random chars), `JWT_EXPIRES_IN=1d`, `CORS_ORIGIN=https://<your-client-domain>`
 
----
+### 3. Frontend — Vercel (or Render Static/Web Service)
+- **Root Directory:** `client`
+- **Framework Preset:** `Next.js`
+- **Build Command:** `npm run build`
+- **Environment Variables:**
+  - `NEXT_PUBLIC_API_URL=https://<your-render-backend>.onrender.com/api`
+  - `NEXT_PUBLIC_SOCKET_URL=https://<your-render-backend>.onrender.com`
 
-## 8. Documentation Index
-- [FRONTEND_ARCHITECTURE.md](./FRONTEND_ARCHITECTURE.md)
-- [INTEGRATION_GUIDE.md](./INTEGRATION_GUIDE.md)
-- [DEVELOPMENT_PROGRESS.md](./DEVELOPMENT_PROGRESS.md)
-- [server/README.md](./server/README.md)
-- [src/features/customer-intelligence/README.md](./src/features/customer-intelligence/README.md)
+### 4. Keep-Alive Cron (`cron-job.org`)
+To keep Render's free tier warm during live sessions, configure a free cron job at [cron-job.org](https://cron-job.org) sending `GET https://<your-render-backend>.onrender.com/api/health` every **10 minutes**.

@@ -42,6 +42,16 @@ app.use(express.urlencoded({ extended: true }));
 // API routes
 app.use('/api', apiRoutes);
 
+// Friendly root status route
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    service: 'RiskPulse API',
+    docs: '/api/docs',
+    health: '/api/health',
+  });
+});
+
 // 404 & centralized error handling
 app.use(notFoundHandler);
 app.use(errorHandler);

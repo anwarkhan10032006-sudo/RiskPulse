@@ -40,68 +40,120 @@ async function apiRequest<T = any>(
     headers,
   });
 
-  const body = (await res.json()) as T;
+  const text = await res.text();
+  let body: any = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // non-JSON response (e.g. HTML)
+  }
   return { status: res.status, body };
 }
 
 async function run(): Promise<void> {
-  console.log(`\n🔎 Running RiskPulse E2E Verification against ${BASE_ORIGIN}\n`);
+  console.log(
+    `\n🔎 Running RiskPulse Full-Feature E2E Suite against ${BASE_ORIGIN}\n`
+  );
   let socket: Socket | null = null;
+  const suffix = Date.now();
 
   try {
-    // 1. Health & OpenAPI Docs
+    // 1. Root, Health, Swagger UI & OpenAPI JSON
+    const rootRes = await fetch(`${BASE_ORIGIN}/`);
+    const rootJson = (await rootRes.json()) as any;
+    record(
+      '1a. GET / (Root Status)',
+      rootRes.status === 200 && rootJson?.success === true,
+      `service=${rootJson?.service}`
+    );
+
     const health = await apiRequest('/health');
     record(
-      '1a. GET /api/health',
-      health.status === 200 && health.body.success === true,
+      '1b. GET /api/health',
+      health.status === 200 && health.body?.data?.database === 'connected',
       `status=${health.status}, db=${health.body?.data?.database}`
     );
 
-    const docs = await apiRequest('/docs.json');
+    const docsHtml = await apiRequest<string>('/docs');
     record(
-      '1b. GET /api/docs.json',
-      docs.status === 200 && docs.body.openapi === '3.0.3',
-      `openapi=${docs.body?.openapi}, paths=${Object.keys(docs.body?.paths || {}).length}`
+      '1c. GET /api/docs (Swagger UI)',
+      docsHtml.status === 200 &&
+        typeof docsHtml.body === 'string' &&
+        docsHtml.body.includes('swagger-ui'),
+      `status=${docsHtml.status}`
     );
 
-    // 2. Authenticate as admin@riskpulse.io (register fallback if DB not yet seeded)
-    let login = await apiRequest('/auth/login', {
+    const docsJson = await apiRequest('/docs.json');
+    record(
+      '1d. GET /api/docs.json (OpenAPI 3.0.3)',
+      docsJson.status === 200 && docsJson.body?.openapi === '3.0.3',
+      `paths=${Object.keys(docsJson.body?.paths || {}).length}`
+    );
+
+    // 2. Auth & RBAC (ADMIN + ANALYST)
+    const adminEmail = `e2e.admin.${suffix}@riskpulse.test`;
+    const analystEmail = `e2e.analyst.${suffix}@riskpulse.test`;
+    const testPassword = 'Password123!';
+
+    const adminReg = await apiRequest('/auth/register', {
       method: 'POST',
       body: JSON.stringify({
-        email: 'admin@riskpulse.io',
-        password: 'Password123!',
+        name: 'E2E Admin',
+        email: adminEmail,
+        password: testPassword,
+        role: 'ADMIN',
       }),
     });
-
-    if (login.status !== 200) {
-      login = await apiRequest('/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: 'Demo Admin [SYNTHETIC DEMO]',
-          email: 'admin@riskpulse.io',
-          password: 'Password123!',
-          role: 'ADMIN',
-        }),
-      });
-    }
-
-    const token: string | undefined = login.body?.data?.token;
     record(
-      '2a. Auth Login (admin@riskpulse.io)',
-      Boolean(token),
-      token ? 'JWT acquired' : `Failed with status ${login.status}`
+      '2a. POST /api/auth/register (ADMIN)',
+      adminReg.status === 201 && Boolean(adminReg.body?.data?.token),
+      `status=${adminReg.status}`
     );
-    if (!token) throw new Error('Cannot proceed without JWT');
 
-    // Open authenticated Socket.IO client connection
-    let receivedRealtimeAlert: any = null;
-    let alertResolve: ((val: any) => void) | null = null;
-    const alertPromise = new Promise<any>((resolve) => {
-      alertResolve = resolve;
+    const adminLogin = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: adminEmail, password: testPassword }),
     });
+    const adminToken: string = adminLogin.body?.data?.token;
+    record(
+      '2b. POST /api/auth/login',
+      adminLogin.status === 200 && Boolean(adminToken),
+      `role=${adminLogin.body?.data?.user?.role}`
+    );
+
+    const meRes = await apiRequest('/auth/me', {}, adminToken);
+    record(
+      '2c. GET /api/auth/me',
+      meRes.status === 200 && meRes.body?.data?.user?.email === adminEmail,
+      `email=${meRes.body?.data?.user?.email}`
+    );
+
+    const analystReg = await apiRequest('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'E2E Analyst',
+        email: analystEmail,
+        password: testPassword,
+        role: 'ANALYST',
+      }),
+    });
+    const analystToken: string = analystReg.body?.data?.token;
+    record(
+      '2d. POST /api/auth/register (ANALYST)',
+      analystReg.status === 201 && Boolean(analystToken),
+      `role=${analystReg.body?.data?.user?.role}`
+    );
+
+    // 3. Socket.IO Authenticated Handshake
+    let receivedCreatedAlert: any = null;
+    let receivedUpdatedAlert: any = null;
+    let resolveCreated: ((v: any) => void) | null = null;
+    let resolveUpdated: ((v: any) => void) | null = null;
+    const createdPromise = new Promise<any>((r) => (resolveCreated = r));
+    const updatedPromise = new Promise<any>((r) => (resolveUpdated = r));
 
     socket = io(BASE_ORIGIN, {
-      auth: { token },
+      auth: { token: adminToken },
       transports: ['websocket'],
       timeout: 5000,
     });
@@ -114,9 +166,9 @@ async function run(): Promise<void> {
       socket!.on('socket:connected', (payload) => {
         clearTimeout(timer);
         record(
-          '2b. Socket.IO JWT Handshake',
+          '3. Socket.IO JWT Handshake',
           true,
-          `Joined rooms: ${(payload?.rooms || []).join(', ')}`
+          `rooms=${(payload?.rooms || []).join(',')}`
         );
         resolve();
       });
@@ -127,21 +179,24 @@ async function run(): Promise<void> {
     });
 
     socket.on('alert:created', (payload) => {
-      receivedRealtimeAlert = payload;
-      if (alertResolve) alertResolve(payload);
+      receivedCreatedAlert = payload;
+      if (resolveCreated) resolveCreated(payload);
+    });
+    socket.on('alert:updated', (payload) => {
+      receivedUpdatedAlert = payload;
+      if (resolveUpdated) resolveUpdated(payload);
     });
 
-    // 3. Create temporary test customer + ECDSA P-256 device registration & challenge verification
-    const suffix = Date.now();
+    // 4. Customer Management & Profile
     const custRes = await apiRequest(
       '/customers',
       {
         method: 'POST',
         body: JSON.stringify({
-          externalId: `E2E-DEMO-${suffix}`,
-          fullName: `E2E Verification Customer [SYNTHETIC DEMO]`,
-          email: `e2e.${suffix}@riskpulse.example`,
-          phone: '+919900099000',
+          externalId: `E2E-CUST-${suffix}`,
+          fullName: 'E2E Primary Customer',
+          email: `e2e.cust.${suffix}@riskpulse.test`,
+          phone: '+919900011001',
           kycStatus: 'VERIFIED',
           profile: {
             city: 'Bengaluru',
@@ -152,16 +207,27 @@ async function run(): Promise<void> {
           },
         }),
       },
-      token
+      adminToken
     );
-
     const customerId: string = custRes.body?.data?.customer?.id;
     record(
-      '3a. POST /api/customers',
+      '4a. POST /api/customers',
       custRes.status === 201 && Boolean(customerId),
       `customerId=${customerId}`
     );
 
+    const listCust = await apiRequest(
+      `/customers?search=${encodeURIComponent(`E2E-CUST-${suffix}`)}`,
+      {},
+      adminToken
+    );
+    record(
+      '4b. GET /api/customers',
+      listCust.status === 200 && (listCust.body?.data?.items?.length ?? 0) >= 1,
+      `matched=${listCust.body?.data?.items?.length}`
+    );
+
+    // 5. Device Registration & ECDSA P-256 Challenge Verification
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
       namedCurve: 'prime256v1',
       publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -174,26 +240,25 @@ async function run(): Promise<void> {
         method: 'POST',
         body: JSON.stringify({
           customerId,
-          fingerprintHash: `fp-e2e-device-${suffix}`,
-          deviceName: 'E2E Trusted Device [SYNTHETIC DEMO]',
-          os: 'iOS 18',
-          browser: 'Safari',
+          fingerprintHash: `fp-e2e-${suffix}`,
+          deviceName: 'E2E Verified Pixel',
+          os: 'Android 15',
+          browser: 'Chrome',
           isTrusted: true,
           publicKey,
           algorithm: 'ECDSA-P256',
         }),
       },
-      token
+      adminToken
     );
-
     const deviceId: string = devRes.body?.data?.device?.id;
     record(
-      '3b. POST /api/devices/register (ECDSA P-256)',
+      '5a. POST /api/devices/register (ECDSA P-256)',
       devRes.status === 201 && Boolean(deviceId),
       `deviceId=${deviceId}`
     );
 
-    const challenge = `e2e-challenge-${suffix}`;
+    const challenge = `challenge-${suffix}`;
     const signatureBase64 = crypto
       .sign('sha256', Buffer.from(challenge, 'utf8'), privateKey)
       .toString('base64');
@@ -204,110 +269,371 @@ async function run(): Promise<void> {
         method: 'POST',
         body: JSON.stringify({ deviceId, challenge, signatureBase64 }),
       },
-      token
+      adminToken
     );
-
     record(
-      '3c. POST /api/devices/verify',
+      '5b. POST /api/devices/verify',
       verifyRes.status === 200 && verifyRes.body?.data?.verified === true,
       `verified=${verifyRes.body?.data?.verified}, alg=${verifyRes.body?.data?.algorithm}`
     );
 
-    // 4a. Normal LOW-risk transaction
-    const normalTx = await apiRequest(
+    // 6. Behavioural Telemetry & Privacy Guard
+    const behRes = await apiRequest(
+      '/behaviour/events',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId,
+          deviceId,
+          eventType: 'PAYMENT_REVIEW',
+          actionCategory: 'PAYMENT_FLOW',
+          durationMs: 1650,
+          metadata: { screen: 'transfer_confirm' },
+        }),
+      },
+      adminToken
+    );
+    record(
+      '6a. POST /api/behaviour/events (Valid)',
+      behRes.status === 201 && behRes.body?.data?.ingestedCount === 1,
+      `ingested=${behRes.body?.data?.ingestedCount}`
+    );
+
+    const forbiddenBeh = await apiRequest(
+      '/behaviour/events',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId,
+          eventType: 'LOGIN',
+          actionCategory: 'AUTH',
+          metadata: { password: 'secret' },
+        }),
+      },
+      adminToken
+    );
+    record(
+      '6b. POST /api/behaviour/events (Privacy Guard 400)',
+      forbiddenBeh.status === 400,
+      `status=${forbiddenBeh.status}`
+    );
+
+    // 7. Transaction Risk Engine (LOW -> MEDIUM -> HIGH/CRITICAL + Z-score)
+    // 7a. 3 completed baseline LOW-risk transactions (enables Z-score detector >= 3 samples)
+    let lowTx: any = null;
+    for (let i = 0; i < 3; i++) {
+      lowTx = await apiRequest(
+        '/transactions',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            customerId,
+            deviceId,
+            amount: 4200 + i * 200,
+            currency: 'INR',
+            channel: 'UPI',
+            ipAddress: '49.37.200.10',
+            location: 'Bengaluru',
+            country: 'India',
+            latitude: 12.9716,
+            longitude: 77.5946,
+            timestamp: new Date(Date.now() - (90 - i * 25) * 60_000).toISOString(),
+          }),
+        },
+        adminToken
+      );
+    }
+    record(
+      '7a. Transaction Risk Engine (LOW -> COMPLETED)',
+      lowTx?.status === 201 &&
+        lowTx?.body?.data?.riskAssessment?.riskLevel === 'LOW' &&
+        lowTx?.body?.data?.transaction?.status === 'COMPLETED',
+      `score=${lowTx?.body?.data?.riskAssessment?.riskScore}, status=${lowTx?.body?.data?.transaction?.status}`
+    );
+
+    // 7b. MEDIUM-risk transaction (new IP + country mismatch + high amount = ~39-45)
+    const medTx = await apiRequest(
       '/transactions',
       {
         method: 'POST',
         body: JSON.stringify({
           customerId,
           deviceId,
-          amount: 4200,
+          amount: 16000,
           currency: 'INR',
-          channel: 'UPI',
-          ipAddress: '49.37.200.10',
-          location: 'Bengaluru',
-          country: 'India',
-          latitude: 12.9716,
-          longitude: 77.5946,
+          channel: 'NEFT',
+          ipAddress: '103.88.12.99',
+          location: 'Dubai',
+          country: 'UAE',
         }),
       },
-      token
+      adminToken
     );
-
     record(
-      '4a. Normal Transaction (LOW risk)',
-      normalTx.status === 201 &&
-        normalTx.body?.data?.riskAssessment?.riskLevel === 'LOW',
-      `score=${normalTx.body?.data?.riskAssessment?.riskScore}, level=${normalTx.body?.data?.riskAssessment?.riskLevel}`
+      '7b. Transaction Risk Engine (MEDIUM)',
+      medTx.status === 201 &&
+        ['MEDIUM', 'HIGH'].includes(medTx.body?.data?.riskAssessment?.riskLevel),
+      `score=${medTx.body?.data?.riskAssessment?.riskScore}, level=${medTx.body?.data?.riskAssessment?.riskLevel}`
     );
 
-    // 4b. High-risk anomalous burst (unregistered device, unseen foreign IP, impossible travel, 12x amount)
-    let highRiskTx: any = null;
-    for (let i = 1; i <= 2; i++) {
-      highRiskTx = await apiRequest(
+    // 7c. CRITICAL-risk burst (velocity + extreme amount + unregistered device + unseen IP + impossible travel + Z-score)
+    let critTx: any = null;
+    for (let i = 0; i < 3; i++) {
+      critTx = await apiRequest(
         '/transactions',
         {
           method: 'POST',
           body: JSON.stringify({
             customerId,
-            amount: 60000,
+            amount: 75000,
             currency: 'INR',
             channel: 'IMPS',
-            ipAddress: `185.220.101.${10 + i}`,
+            ipAddress: `185.220.101.${20 + i}`,
             location: 'Frankfurt',
             country: 'Germany',
             latitude: 50.1109,
             longitude: 8.6821,
           }),
         },
-        token
+        adminToken
       );
     }
-
-    const highLevel = highRiskTx?.body?.data?.riskAssessment?.riskLevel;
-    const highScore = highRiskTx?.body?.data?.riskAssessment?.riskScore;
+    const critSignals: any[] =
+      critTx?.body?.data?.riskAssessment?.triggeredSignals || [];
+    const hasZScoreSignal = critSignals.some(
+      (s) => s.code === 'STATISTICAL_OUTLIER'
+    );
     record(
-      '4b. Anomalous Transaction (HIGH/CRITICAL risk)',
-      highRiskTx?.status === 201 &&
-        (highLevel === 'HIGH' || highLevel === 'CRITICAL'),
-      `score=${highScore}, level=${highLevel}, status=${highRiskTx?.body?.data?.transaction?.status}`
+      '7c. Transaction Risk Engine (CRITICAL -> BLOCKED + Z-Score)',
+      critTx?.status === 201 &&
+        critTx?.body?.data?.riskAssessment?.riskLevel === 'CRITICAL' &&
+        critTx?.body?.data?.transaction?.status === 'BLOCKED' &&
+        hasZScoreSignal,
+      `score=${critTx?.body?.data?.riskAssessment?.riskScore}, status=${critTx?.body?.data?.transaction?.status}, zScoreSignal=${hasZScoreSignal}`
     );
 
-    // Wait up to 3s for live Socket.IO alert:created broadcast
+    // 8. Real-Time Alerts & RBAC
     await Promise.race([
-      alertPromise,
-      new Promise((resolve) => setTimeout(resolve, 3000)),
+      createdPromise,
+      new Promise((r) => setTimeout(r, 3000)),
+    ]);
+    record(
+      '8a. Live Socket.IO alert:created',
+      Boolean(receivedCreatedAlert?.alert?.id),
+      `alertId=${receivedCreatedAlert?.alert?.id}`
+    );
+
+    const alertsList = await apiRequest(
+      `/alerts?customerId=${encodeURIComponent(customerId)}`,
+      {},
+      adminToken
+    );
+    const alertId: string =
+      critTx?.body?.data?.alert?.id || alertsList.body?.data?.items?.[0]?.id;
+    record(
+      '8b. GET /api/alerts',
+      alertsList.status === 200 && Boolean(alertId),
+      `count=${alertsList.body?.data?.items?.length}, alertId=${alertId}`
+    );
+
+    // RBAC check: ANALYST must get 403 on resolve
+    const rbacDenied = await apiRequest(
+      `/alerts/${alertId}/resolve`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'RESOLVED' }),
+      },
+      analystToken
+    );
+    record(
+      '8c. RBAC Enforcement (ANALYST 403 on Alert Resolve)',
+      rbacDenied.status === 403,
+      `status=${rbacDenied.status}`
+    );
+
+    const ackRes = await apiRequest(
+      `/alerts/${alertId}/acknowledge`,
+      { method: 'PATCH' },
+      adminToken
+    );
+    record(
+      '8d. PATCH /api/alerts/:id/acknowledge',
+      ackRes.status === 200 &&
+        ackRes.body?.data?.alert?.status === 'ACKNOWLEDGED',
+      `status=${ackRes.body?.data?.alert?.status}`
+    );
+
+    const resolveRes = await apiRequest(
+      `/alerts/${alertId}/resolve`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: 'RESOLVED',
+          resolutionNote: 'Verified during automated E2E run.',
+        }),
+      },
+      adminToken
+    );
+    record(
+      '8e. PATCH /api/alerts/:id/resolve (ADMIN)',
+      resolveRes.status === 200 &&
+        resolveRes.body?.data?.alert?.status === 'RESOLVED',
+      `status=${resolveRes.body?.data?.alert?.status}`
+    );
+
+    await Promise.race([
+      updatedPromise,
+      new Promise((r) => setTimeout(r, 3000)),
+    ]);
+    record(
+      '8f. Live Socket.IO alert:updated',
+      Boolean(receivedUpdatedAlert?.alert?.id),
+      `alertId=${receivedUpdatedAlert?.alert?.id}, status=${receivedUpdatedAlert?.alert?.status}`
+    );
+
+    // 9. Cross-Account Network Graph (create 2nd customer sharing IP)
+    const cust2Res = await apiRequest(
+      '/customers',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          externalId: `E2E-LINKED-${suffix}`,
+          fullName: 'E2E Linked Customer',
+          email: `e2e.linked.${suffix}@riskpulse.test`,
+          phone: '+919900011002',
+          profile: { country: 'India', averageTransactionAmount: 5000 },
+        }),
+      },
+      adminToken
+    );
+    const linkedCustomerId: string = cust2Res.body?.data?.customer?.id;
+    await apiRequest(
+      '/transactions',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: linkedCustomerId,
+          amount: 4000,
+          currency: 'INR',
+          channel: 'UPI',
+          ipAddress: '49.37.200.10',
+          country: 'India',
+        }),
+      },
+      adminToken
+    );
+
+    const netRes = await apiRequest(`/network/${customerId}`, {}, adminToken);
+    record(
+      '9. GET /api/network/:customerId (Nodes, Edges & Disclaimer)',
+      netRes.status === 200 &&
+        (netRes.body?.data?.nodes?.length ?? 0) >= 2 &&
+        (netRes.body?.data?.edges?.length ?? 0) >= 1 &&
+        netRes.body?.data?.metadata?.isStandaloneProofOfFraud === false,
+      `nodes=${netRes.body?.data?.nodes?.length}, edges=${netRes.body?.data?.edges?.length}`
+    );
+
+    // 10. Investigation Cases (Create, Get, Patch, Note, Feedback)
+    const caseCreate = await apiRequest(
+      '/cases',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId,
+          title: 'E2E Impossible Travel Investigation',
+          summary: 'Automated E2E verification case for Frankfurt IMPS burst.',
+          priority: 'CRITICAL',
+        }),
+      },
+      adminToken
+    );
+    const caseId: string = caseCreate.body?.data?.case?.id;
+    record(
+      '10a. POST /api/cases',
+      caseCreate.status === 201 && Boolean(caseId),
+      `caseNumber=${caseCreate.body?.data?.case?.caseNumber}`
+    );
+
+    const casePatch = await apiRequest(
+      `/cases/${caseId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'IN_PROGRESS' }),
+      },
+      adminToken
+    );
+    record(
+      '10b. PATCH /api/cases/:id',
+      casePatch.status === 200 &&
+        casePatch.body?.data?.case?.status === 'IN_PROGRESS',
+      `status=${casePatch.body?.data?.case?.status}`
+    );
+
+    const noteRes = await apiRequest(
+      `/cases/${caseId}/notes`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ content: 'Customer confirmed unauthorized transfer.' }),
+      },
+      adminToken
+    );
+    record(
+      '10c. POST /api/cases/:id/notes',
+      noteRes.status === 201 && Boolean(noteRes.body?.data?.note?.id),
+      `noteId=${noteRes.body?.data?.note?.id}`
+    );
+
+    const fbRes = await apiRequest(
+      `/cases/${caseId}/feedback`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          isTruePositive: true,
+          reason: 'Confirmed unauthorized foreign transfer.',
+          alertId,
+        }),
+      },
+      adminToken
+    );
+    record(
+      '10d. POST /api/cases/:id/feedback',
+      fbRes.status === 201 && fbRes.body?.data?.feedback?.isTruePositive === true,
+      `feedbackId=${fbRes.body?.data?.feedback?.id}`
+    );
+
+    // 11. Dashboard Aggregations (All 5 endpoints)
+    const [dOverview, dDist, dTrends, dRecent, dActivity] = await Promise.all([
+      apiRequest('/dashboard/overview', {}, adminToken),
+      apiRequest('/dashboard/risk-distribution', {}, adminToken),
+      apiRequest('/dashboard/transaction-trends?days=7', {}, adminToken),
+      apiRequest('/dashboard/recent-alerts', {}, adminToken),
+      apiRequest('/dashboard/activity', {}, adminToken),
     ]);
 
     record(
-      '4c. Live Socket.IO alert:created Broadcast',
-      Boolean(receivedRealtimeAlert?.alert?.id),
-      receivedRealtimeAlert?.alert?.id
-        ? `Received alertId=${receivedRealtimeAlert.alert.id} (${receivedRealtimeAlert.alert.riskLevel})`
-        : 'Did not receive alert:created within timeout'
-    );
-
-    // 5. Network, Cases & Dashboard verification
-    const [networkRes, casesRes, dashRes] = await Promise.all([
-      apiRequest(`/network/${customerId}`, {}, token),
-      apiRequest('/cases', {}, token),
-      apiRequest('/dashboard/overview', {}, token),
-    ]);
-
-    record(
-      '5a. GET /api/network/:customerId',
-      networkRes.status === 200 && networkRes.body?.success === true,
-      `nodes=${networkRes.body?.data?.nodes?.length}, edges=${networkRes.body?.data?.edges?.length}`
+      '11a. GET /api/dashboard/overview',
+      dOverview.status === 200 && dOverview.body?.success === true,
+      `customers=${dOverview.body?.data?.totalCustomers}, txns=${dOverview.body?.data?.totalTransactions}`
     );
     record(
-      '5b. GET /api/cases',
-      casesRes.status === 200 && casesRes.body?.success === true,
-      `totalCases=${casesRes.body?.data?.pagination?.total}`
+      '11b. GET /api/dashboard/risk-distribution',
+      dDist.status === 200 && dDist.body?.success === true,
+      `CRITICAL=${dDist.body?.data?.customers?.CRITICAL}`
     );
     record(
-      '5c. GET /api/dashboard/overview',
-      dashRes.status === 200 && dashRes.body?.success === true,
-      `totalCustomers=${dashRes.body?.data?.totalCustomers}, openAlerts=${dashRes.body?.data?.openAlerts}`
+      '11c. GET /api/dashboard/transaction-trends',
+      dTrends.status === 200 && (dTrends.body?.data?.series?.length ?? 0) > 0,
+      `points=${dTrends.body?.data?.series?.length}`
+    );
+    record(
+      '11d. GET /api/dashboard/recent-alerts',
+      dRecent.status === 200 && Array.isArray(dRecent.body?.data?.alerts),
+      `count=${dRecent.body?.data?.alerts?.length}`
+    );
+    record(
+      '11e. GET /api/dashboard/activity',
+      dActivity.status === 200 && Array.isArray(dActivity.body?.data?.activity),
+      `count=${dActivity.body?.data?.activity?.length}`
     );
   } catch (error) {
     record(
@@ -321,7 +647,6 @@ async function run(): Promise<void> {
     }
   }
 
-  // Summary Table
   console.log('\n============================================================');
   console.log('                 RISKPULSE E2E SUMMARY');
   console.log('============================================================');
