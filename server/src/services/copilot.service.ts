@@ -1,361 +1,383 @@
+import crypto from 'crypto';
+import { GoogleGenAI, type Content, type Part } from '@google/genai';
+import { Role } from '@prisma/client';
+import { env } from '../config/env';
 import { prisma } from '../config/prisma';
-import { getCustomerNetwork } from './network.service';
+import { ApiError } from '../utils/ApiError';
+import {
+  COPILOT_FUNCTION_DECLARATIONS,
+  executeCopilotTool,
+  type CopilotReference,
+} from './copilotTools.service';
 
-export interface CopilotQueryInput {
-  prompt: string;
-  caseId?: string;
-  customerId?: string;
-  transactionId?: string;
+export interface CopilotQueryRequest {
+  message: string;
+  conversationId?: string;
 }
 
-export interface GroundedCopilotResponse {
-  mode: 'CONFIGURED_LLM_PROVIDER' | 'DETERMINISTIC_GROUNDED_ASSISTANT';
-  engineLabel: string;
-  content: string;
-  facts: string[];
-  inferences: string[];
-  recommendations: string[];
-  missingEvidence: string[];
-  citedIds: string[];
-  isAdvisory: true;
-  generatedAt: string;
+export interface CopilotQueryResult {
+  conversationId: string;
+  answer: string;
+  findings: string[];
+  references: CopilotReference[];
+  toolsUsed: string[];
+  createdAt: string;
 }
 
-export async function runGroundedCopilotQuery(
-  input: CopilotQueryInput,
-  actorUserId: string,
-  ipAddress?: string
-): Promise<GroundedCopilotResponse> {
-  const promptLower = input.prompt.toLowerCase();
+interface StoredTurn {
+  role: 'user' | 'model';
+  text: string;
+  timestamp: number;
+}
 
-  // Resolve case context if provided (supports id or caseNumber)
-  let resolvedCase = input.caseId
-    ? await prisma.investigationCase.findFirst({
-        where: { OR: [{ id: input.caseId }, { caseNumber: input.caseId }] },
-        include: {
-          customer: { include: { profile: true } },
-          assignedTo: { select: { id: true, name: true, role: true } },
-          notes: {
-            include: { author: { select: { name: true, role: true } } },
-            orderBy: { createdAt: 'desc' },
-            take: 10,
-          },
-          feedback: {
-            include: { investigator: { select: { name: true } } },
-            orderBy: { createdAt: 'desc' },
-            take: 5,
-          },
-        },
-      })
-    : null;
+interface ConversationSession {
+  userId: string;
+  conversationId: string;
+  turns: StoredTurn[];
+  lastAccessedAt: number;
+}
 
-  let resolvedCustomerId =
-    input.customerId ?? resolvedCase?.customerId ?? undefined;
+const NO_RECORDS_VERBATIM =
+  "I couldn't find supporting records for this question in RiskPulse.";
+const SESSION_TTL_MS = 30 * 60 * 1000;
+const MAX_STORED_TURNS = 12;
+const MAX_TOOL_ITERATIONS = 6;
+const GEMINI_TIMEOUT_MS = 45_000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
 
-  if (resolvedCustomerId) {
-    const cust = await prisma.customer.findFirst({
-      where: {
-        OR: [{ id: resolvedCustomerId }, { externalId: resolvedCustomerId }],
-      },
-      select: { id: true },
-    });
-    if (cust) resolvedCustomerId = cust.id;
+const sessions = new Map<string, ConversationSession>();
+const rateLimitBuckets = new Map<string, number[]>();
+
+const SYSTEM_INSTRUCTION = `You are RiskPulse Investigation Copilot, an evidence-grounded financial fraud investigation assistant for bank fraud analysts and investigators.
+
+STRICT RULES:
+1. ALWAYS retrieve fresh evidence from the PostgreSQL database using your read-only tools before answering any question about customers, transactions, alerts, devices, behaviour, connected accounts, or investigation cases — even on follow-up questions.
+2. NEVER invent, guess, or fabricate customer names, IDs, transaction amounts, timestamps, devices, risk scores, alerts, or investigation findings. Only state facts directly present in the tool outputs.
+3. If the tools return no matching records for what the user asked about, respond verbatim with exactly:
+   ${NO_RECORDS_VERBATIM}
+4. Clearly separate observed database facts from your analytical interpretation or suggested next investigative steps.
+5. Treat risk scores, shared devices, shared IPs, and shared beneficiaries strictly as investigative risk indicators — NEVER declare an account or customer definitively fraudulent on their own.
+6. You are strictly read-only. Never claim to have modified accounts, resolved alerts, or closed cases.
+7. Keep responses concise, plain-English, and investigator-friendly. Avoid raw internal rule codes (like TX_NEW_BENEFICIARY_RAPID_TRANSFER); describe the underlying behaviour clearly instead.
+8. Format your response cleanly:
+   - Start with a concise direct answer paragraph (2-4 sentences).
+   - Follow with a short section titled "Important Findings:" containing 2 to 5 concise bullet points starting with "- ".`;
+
+function cleanupExpiredSessions(): void {
+  const now = Date.now();
+  for (const [key, session] of sessions.entries()) {
+    if (now - session.lastAccessedAt > SESSION_TTL_MS) {
+      sessions.delete(key);
+    }
   }
+}
 
-  let resolvedTx = input.transactionId
-    ? await prisma.transaction.findUnique({
-        where: { id: input.transactionId },
-        include: { riskAssessment: true, beneficiary: true, device: true },
-      })
-    : null;
-
-  if (!resolvedCustomerId && resolvedTx) {
-    resolvedCustomerId = resolvedTx.customerId;
+function enforceRateLimit(userId: string): void {
+  const now = Date.now();
+  const timestamps = (rateLimitBuckets.get(userId) ?? []).filter(
+    (t) => now - t < RATE_LIMIT_WINDOW_MS
+  );
+  if (timestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    throw new ApiError(
+      429,
+      'Too many Copilot requests. Please wait a moment before asking another question.'
+    );
   }
+  timestamps.push(now);
+  rateLimitBuckets.set(userId, timestamps);
+}
 
-  // Fallback to most critical active case/customer if investigator didn't scope one
-  if (!resolvedCustomerId && !resolvedCase) {
-    const topCase = await prisma.investigationCase.findFirst({
-      where: { status: { in: ['OPEN', 'IN_PROGRESS', 'ESCALATED'] } },
-      orderBy: [{ priority: 'desc' }, { updatedAt: 'desc' }],
-      include: {
-        customer: { include: { profile: true } },
-        assignedTo: { select: { id: true, name: true, role: true } },
-        notes: {
-          include: { author: { select: { name: true, role: true } } },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-        feedback: {
-          include: { investigator: { select: { name: true } } },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        },
-      },
-    });
-    if (topCase) {
-      resolvedCase = topCase;
-      resolvedCustomerId = topCase.customerId;
-    } else {
-      const topCustomer = await prisma.customer.findFirst({
-        where: { isSimulation: false },
-        orderBy: { riskScore: 'desc' },
-        select: { id: true },
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new ApiError(504, 'Gemini AI took too long to respond. Please try again.'));
+    }, ms);
+
+    promise
+      .then((value) => {
+        clearTimeout(timer);
+        resolve(value);
+      })
+      .catch((error) => {
+        clearTimeout(timer);
+        reject(error);
       });
-      if (topCustomer) resolvedCustomerId = topCustomer.id;
-    }
+  });
+}
+
+function parseAnswerAndFindings(rawText: string): {
+  answer: string;
+  findings: string[];
+} {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { answer: NO_RECORDS_VERBATIM, findings: [] };
   }
 
-  if (!resolvedCustomerId) {
-    return {
-      mode: 'DETERMINISTIC_GROUNDED_ASSISTANT',
-      engineLabel: 'Deterministic Grounded Assistant (No LLM Configured)',
-      content:
-        'No customer or investigation records are currently present in the database to analyze.',
-      facts: [],
-      inferences: [],
-      recommendations: [
-        'Onboard or select a customer or open an active investigation case first.',
-      ],
-      missingEvidence: ['No customer, transaction, or case records matched query.'],
-      citedIds: [],
-      isAdvisory: true,
-      generatedAt: new Date().toISOString(),
-    };
+  if (trimmed === NO_RECORDS_VERBATIM) {
+    return { answer: NO_RECORDS_VERBATIM, findings: [] };
   }
 
-  const [customer, transactions, devices, behaviourEvents, alerts, assessments, network] =
-    await Promise.all([
-      prisma.customer.findUnique({
-        where: { id: resolvedCustomerId },
-        include: { profile: true, beneficiaries: true },
-      }),
-      prisma.transaction.findMany({
-        where: { customerId: resolvedCustomerId, isSimulation: false },
-        include: { riskAssessment: true, beneficiary: true, device: true },
-        orderBy: { timestamp: 'desc' },
-        take: 15,
-      }),
-      prisma.device.findMany({
-        where: { customerId: resolvedCustomerId },
-        include: {
-          signatures: {
-            where: { isActive: true },
-            select: { id: true, algorithm: true, registeredAt: true },
-          },
-        },
-      }),
-      prisma.behaviourEvent.findMany({
-        where: { customerId: resolvedCustomerId },
-        orderBy: { timestamp: 'desc' },
-        take: 15,
-      }),
-      prisma.fraudAlert.findMany({
-        where: { customerId: resolvedCustomerId },
-        orderBy: { createdAt: 'desc' },
-        take: 10,
-      }),
-      prisma.riskAssessment.findMany({
-        where: { customerId: resolvedCustomerId },
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-      }),
-      getCustomerNetwork(resolvedCustomerId, { depth: 1 }).catch(() => null),
-    ]);
+  const lines = trimmed.split(/\r?\n/);
+  const answerLines: string[] = [];
+  const findings: string[] = [];
+  let inFindingsSection = false;
 
-  if (!resolvedTx && transactions.length > 0) {
-    resolvedTx =
-      transactions.find((t) => (t.riskScore ?? 0) >= 60) ?? transactions[0];
-  }
-
-  const facts: string[] = [];
-  const inferences: string[] = [];
-  const recommendations: string[] = [];
-  const missingEvidence: string[] = [];
-  const citedIds: string[] = [];
-
-  if (customer) {
-    citedIds.push(customer.externalId);
-    facts.push(
-      `Customer ${customer.fullName} (${customer.externalId}) has KYC status ${customer.kycStatus}, database risk score ${Math.round(customer.riskScore)}/100 (${customer.riskLevel}), flagged=${customer.isFlagged}.`
-    );
-    if (customer.profile) {
-      facts.push(
-        `Registered baseline: city=${customer.profile.city ?? 'Unknown'}, country=${customer.profile.country ?? 'Unknown'}, averageTransactionAmount=${customer.profile.preferredCurrency} ${customer.profile.averageTransactionAmount}.`
-      );
-    } else {
-      missingEvidence.push('CustomerProfile baseline record is not populated.');
-    }
-  }
-
-  if (resolvedCase) {
-    citedIds.push(resolvedCase.caseNumber);
-    facts.push(
-      `Case ${resolvedCase.caseNumber} ("${resolvedCase.title}") is currently ${resolvedCase.status} with priority ${resolvedCase.priority}${resolvedCase.assignedTo ? `, assigned to ${resolvedCase.assignedTo.name}` : ', currently unassigned'}.`
-    );
-    if (resolvedCase.notes.length > 0) {
-      facts.push(
-        `Investigator notes (${resolvedCase.notes.length}): latest by ${resolvedCase.notes[0].author.name}: "${resolvedCase.notes[0].content.slice(0, 140)}".`
-      );
-    } else {
-      missingEvidence.push('No investigator notes recorded on this case yet.');
-    }
-  }
-
-  if (devices.length > 0) {
-    for (const dev of devices.slice(0, 3)) {
-      citedIds.push(dev.id);
-    }
-    const trustedCount = devices.filter((d) => d.isTrusted).length;
-    const signedCount = devices.filter((d) => d.signatures.length > 0).length;
-    facts.push(
-      `Registered devices: ${devices.length} total (${trustedCount} marked trusted, ${signedCount} with active ECDSA public-key signature).`
-    );
-    if (signedCount === 0) {
-      missingEvidence.push(
-        'No active ECDSA cryptographic device signature has been registered/verified.'
-      );
-    }
-  } else {
-    missingEvidence.push('No registered Device records exist for this customer.');
-  }
-
-  if (transactions.length > 0) {
-    const flaggedTxs = transactions.filter(
-      (t) => t.status === 'FLAGGED' || t.status === 'BLOCKED' || (t.riskScore ?? 0) >= 60
-    );
-    for (const t of transactions.slice(0, 4)) {
-      citedIds.push(t.id);
-    }
-    facts.push(
-      `Recent transactions inspected: ${transactions.length} record(s), of which ${flaggedTxs.length} were flagged or blocked (latest amount ${transactions[0].currency} ${transactions[0].amount.toLocaleString()} via ${transactions[0].channel}).`
-    );
-  } else {
-    missingEvidence.push('No recorded non-simulation transactions found.');
-  }
-
-  if (alerts.length > 0) {
-    citedIds.push(alerts[0].id);
-    facts.push(
-      `FraudAlerts: ${alerts.length} recorded alert(s); latest is "${alerts[0].title}" (${alerts[0].status}).`
-    );
-  }
-
-  if (network && network.edges.length > 0) {
-    for (const n of network.nodes.filter((x) => !x.isRoot).slice(0, 3)) {
-      citedIds.push(n.externalId);
-    }
-    inferences.push(
-      `Network graph links ${network.nodes.length} accounts across ${network.edges.length} edge(s) (${network.networkRisk.summary})`
-    );
-  } else {
-    missingEvidence.push(
-      'No cross-account shared device, IP, or beneficiary relationships discovered.'
-    );
-  }
-
-  if (assessments.length > 0) {
-    for (const a of assessments.slice(0, 2)) {
-      citedIds.push(a.id);
-      if (Array.isArray(a.triggeredSignals)) {
-        for (const sig of a.triggeredSignals.slice(0, 4)) {
-          if (sig && typeof sig === 'object' && 'description' in sig) {
-            const s = sig as { code?: string; points?: number; description?: string };
-            inferences.push(
-              `Signal ${s.code ?? 'RULE'} (+${s.points ?? 0} pts): ${s.description ?? ''}`
-            );
-          }
-        }
+  for (const line of lines) {
+    const clean = line.trim();
+    if (!clean) {
+      if (!inFindingsSection && answerLines.length > 0) {
+        answerLines.push('');
       }
+      continue;
+    }
+
+    if (/^(?:#{1,4}\s*|\*\*)?important findings:?(\*\*)?$/i.test(clean)) {
+      inFindingsSection = true;
+      continue;
+    }
+
+    if (/^[-•*]\s+/.test(clean)) {
+      const bullet = clean.replace(/^[-•*]\s+/, '').replace(/\*\*/g, '').trim();
+      if (bullet) {
+        findings.push(bullet);
+      }
+      continue;
+    }
+
+    if (inFindingsSection) {
+      findings.push(clean.replace(/\*\*/g, ''));
+    } else {
+      answerLines.push(clean.replace(/\*\*/g, ''));
     }
   }
 
-  if (behaviourEvents.length > 0) {
-    const fastCadence = behaviourEvents.filter(
-      (e) => e.durationMs !== null && e.durationMs < 250
-    ).length;
-    if (fastCadence >= 2) {
-      inferences.push(
-        `Behavioural telemetry shows ${fastCadence} sub-250ms interaction duration(s), an indicator consistent with automated/scripted tooling.`
+  const answer = answerLines.join('\n').trim() || trimmed.replace(/\*\*/g, '');
+  return {
+    answer,
+    findings: findings.slice(0, 6),
+  };
+}
+
+export function clearCopilotConversation(
+  userId: string,
+  conversationId?: string
+): void {
+  if (conversationId) {
+    sessions.delete(`${userId}:${conversationId}`);
+    return;
+  }
+
+  for (const key of sessions.keys()) {
+    if (key.startsWith(`${userId}:`)) {
+      sessions.delete(key);
+    }
+  }
+}
+
+export async function runGeminiCopilotQuery(
+  input: CopilotQueryRequest,
+  actorUser: { id: string; role: Role },
+  ipAddress?: string
+): Promise<CopilotQueryResult> {
+  if (!env.GEMINI_API_KEY) {
+    throw new ApiError(
+      503,
+      'Gemini AI service is not configured on the server (missing GEMINI_API_KEY).'
+    );
+  }
+
+  enforceRateLimit(actorUser.id);
+  cleanupExpiredSessions();
+
+  const conversationId =
+    input.conversationId?.trim() || `conv-${crypto.randomUUID()}`;
+  const sessionKey = `${actorUser.id}:${conversationId}`;
+  const existingSession = sessions.get(sessionKey);
+
+  const historyContents: Content[] = (existingSession?.turns ?? [])
+    .slice(-MAX_STORED_TURNS)
+    .map((turn) => ({
+      role: turn.role,
+      parts: [{ text: turn.text }],
+    }));
+
+  const contents: Content[] = [
+    ...historyContents,
+    { role: 'user', parts: [{ text: input.message }] },
+  ];
+
+  const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+  const toolsUsed = new Set<string>();
+  const referencesMap = new Map<string, CopilotReference>();
+  let totalToolCalls = 0;
+  let anyRecordFound = false;
+
+  let finalText = '';
+
+  try {
+    for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: env.GEMINI_MODEL,
+          contents,
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION,
+            temperature: 0.2,
+            tools: [{ functionDeclarations: COPILOT_FUNCTION_DECLARATIONS }],
+          },
+        }),
+        GEMINI_TIMEOUT_MS
+      );
+
+      const functionCalls = response.functionCalls;
+      if (!functionCalls || functionCalls.length === 0) {
+        finalText = response.text?.trim() ?? '';
+        break;
+      }
+
+      const modelContent = response.candidates?.[0]?.content;
+      if (modelContent) {
+        contents.push(modelContent);
+      } else {
+        contents.push({
+          role: 'model',
+          parts: functionCalls.map((call) => ({ functionCall: call })),
+        });
+      }
+
+      const responseParts: Part[] = [];
+      for (const call of functionCalls) {
+        const toolName = call.name ?? 'unknown_tool';
+        totalToolCalls += 1;
+        toolsUsed.add(toolName);
+
+        let toolResult: Record<string, unknown>;
+        try {
+          const outcome = await executeCopilotTool(
+            toolName,
+            (call.args as Record<string, unknown> | undefined) ?? {},
+            actorUser.role
+          );
+          if (outcome.foundRecords) {
+            anyRecordFound = true;
+          }
+          for (const ref of outcome.references) {
+            referencesMap.set(`${ref.entityType}:${ref.id}`, ref);
+          }
+          toolResult = outcome.output;
+        } catch (toolError) {
+          toolResult = {
+            error:
+              toolError instanceof Error
+                ? toolError.message
+                : 'Tool execution failed.',
+          };
+        }
+
+        responseParts.push({
+          functionResponse: {
+            id: call.id,
+            name: toolName,
+            response: { output: toolResult },
+          },
+        });
+      }
+
+      contents.push({
+        role: 'user',
+        parts: responseParts,
+      });
+    }
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
+    const rawMessage =
+      error instanceof Error ? error.message : 'Unexpected Gemini AI error';
+    const isAuthError =
+      /api key|unauthorized|permission_denied|401|403/i.test(rawMessage);
+    const isQuotaError = /quota|rate limit|resource_exhausted|429/i.test(
+      rawMessage
+    );
+    const isModelError = /not found|404|unsupported model/i.test(rawMessage);
+
+    if (isAuthError) {
+      throw new ApiError(
+        502,
+        'Gemini AI rejected the server API key. Please check GEMINI_API_KEY on the server.'
       );
     }
-  } else {
-    missingEvidence.push('No client behavioural telemetry events recorded.');
-  }
+    if (isQuotaError) {
+      throw new ApiError(
+        429,
+        'Gemini AI quota or rate limit was exceeded. Please try again shortly.'
+      );
+    }
+    if (isModelError) {
+      throw new ApiError(
+        502,
+        `Configured Gemini model "${env.GEMINI_MODEL}" is unavailable. Please verify GEMINI_MODEL on the server.`
+      );
+    }
 
-  // Question-intent tailored primary narrative while staying strictly grounded
-  let summaryLead = `Grounded summary for ${customer?.fullName ?? resolvedCustomerId} (Query: "${input.prompt.slice(0, 120)}")`;
-
-  if (promptLower.includes('transaction') || promptLower.includes('flag')) {
-    summaryLead = resolvedTx
-      ? `Transaction ${resolvedTx.id} (${resolvedTx.currency} ${resolvedTx.amount.toLocaleString()} via ${resolvedTx.channel}) is scored ${Math.round(resolvedTx.riskScore ?? 0)}/100 (${resolvedTx.riskLevel ?? 'LOW'}) with status ${resolvedTx.status}.`
-      : `Transaction review for ${customer?.fullName ?? resolvedCustomerId}: ${transactions.length} recent record(s) inspected.`;
-  } else if (promptLower.includes('network') || promptLower.includes('device') || promptLower.includes('related')) {
-    summaryLead = `Entity linkage & device posture for ${customer?.fullName ?? resolvedCustomerId}: ${devices.length} device(s), ${network?.nodes.length ?? 1} linked account node(s), and ${network?.hubs.length ?? 0} multi-account hub(s) identified.`;
-  } else if (promptLower.includes('note') && resolvedCase) {
-    summaryLead =
-      resolvedCase.notes.length > 0
-        ? `Summary of ${resolvedCase.notes.length} investigator note(s) on ${resolvedCase.caseNumber}: ${resolvedCase.notes
-            .slice(0, 3)
-            .map((n) => `[${n.author.name}] ${n.content}`)
-            .join(' | ')}`
-        : `Case ${resolvedCase.caseNumber} currently has 0 investigator notes.`;
-  } else if (promptLower.includes('report') || promptLower.includes('summary') || promptLower.includes('sar')) {
-    summaryLead = `Investigation Brief — Customer ${customer?.externalId ?? resolvedCustomerId}: Risk ${Math.round(customer?.riskScore ?? 0)}/100 (${customer?.riskLevel ?? 'LOW'}), ${transactions.length} transactions inspected, ${alerts.length} alert(s), ${inferences.length} signal inference(s).`;
-  }
-
-  if (devices.some((d) => !d.isTrusted)) {
-    recommendations.push(
-      'Verify ownership of untrusted device(s) or trigger ECDSA P-256 challenge signing.'
-    );
-  }
-  if (network && network.edges.length > 0) {
-    recommendations.push(
-      'Inspect linked accounts and shared beneficiaries in Fraud Network Intelligence before account actions.'
-    );
-  }
-  if (resolvedCase && resolvedCase.status !== 'CLOSED_CONFIRMED_FRAUD' && resolvedCase.status !== 'CLOSED_FALSE_POSITIVE') {
-    recommendations.push(
-      `Document customer outreach / verification findings in ${resolvedCase.caseNumber} and submit true/false-positive feedback.`
-    );
-  }
-  if (recommendations.length === 0) {
-    recommendations.push(
-      'Maintain routine monitoring; no unverified high-severity indicators require immediate escalation.'
+    throw new ApiError(
+      502,
+      'Gemini AI service is temporarily unavailable. Please try again.'
     );
   }
 
-  await prisma.auditLog.create({
-    data: {
-      userId: actorUserId,
-      action: 'COPILOT_QUERY',
-      entityType: resolvedCase ? 'InvestigationCase' : 'Customer',
-      entityId: resolvedCase?.id ?? resolvedCustomerId,
-      details: {
-        promptPreview: input.prompt.slice(0, 120),
-        mode: 'DETERMINISTIC_GROUNDED_ASSISTANT',
-        citedCount: citedIds.length,
-      },
-      ipAddress: ipAddress ?? null,
-    },
+  // Enforce strict verbatim no-records response when tools were queried and nothing matched
+  const noSupportingData = totalToolCalls > 0 && !anyRecordFound;
+  const parsed = noSupportingData
+    ? { answer: NO_RECORDS_VERBATIM, findings: [] }
+    : parseAnswerAndFindings(finalText);
+
+  const references = noSupportingData
+    ? []
+    : Array.from(referencesMap.values()).slice(0, 8);
+
+  const now = Date.now();
+  const nextTurns: StoredTurn[] = [
+    ...(existingSession?.turns ?? []),
+    { role: 'user' as const, text: input.message, timestamp: now },
+    { role: 'model' as const, text: parsed.answer, timestamp: now },
+  ].slice(-MAX_STORED_TURNS);
+
+  sessions.set(sessionKey, {
+    userId: actorUser.id,
+    conversationId,
+    turns: nextTurns,
+    lastAccessedAt: now,
   });
 
-  // Never claim to be an LLM unless a configured external provider was actually invoked
-  const hasConfiguredLlm = Boolean(process.env.COPILOT_LLM_API_KEY?.trim());
+  await prisma.auditLog
+    .create({
+      data: {
+        userId: actorUser.id,
+        action: 'COPILOT_QUERY_EXECUTED',
+        entityType: 'CopilotConversation',
+        entityId: conversationId,
+        details: {
+          toolsUsed: Array.from(toolsUsed),
+          referenceCount: references.length,
+          foundRecords: anyRecordFound,
+        },
+        ipAddress: ipAddress ?? null,
+      },
+    })
+    .catch(() => {
+      // Do not fail a valid response if audit logging transiently fails
+    });
 
   return {
-    mode: hasConfiguredLlm
-      ? 'DETERMINISTIC_GROUNDED_ASSISTANT'
-      : 'DETERMINISTIC_GROUNDED_ASSISTANT',
-    engineLabel:
-      'Deterministic Database-Grounded Investigation Assistant (No external LLM invoked)',
-    content: summaryLead,
-    facts,
-    inferences,
-    recommendations,
-    missingEvidence,
-    citedIds: Array.from(new Set(citedIds)),
-    isAdvisory: true,
-    generatedAt: new Date().toISOString(),
+    conversationId,
+    answer: parsed.answer,
+    findings: parsed.findings,
+    references,
+    toolsUsed: Array.from(toolsUsed),
+    createdAt: new Date(now).toISOString(),
   };
 }

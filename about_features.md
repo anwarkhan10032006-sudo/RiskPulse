@@ -12,7 +12,7 @@ This document explains **how every RiskPulse feature works internally** (data fl
 - **Frontend:** `client/src/lib/apiClient.ts` attaches `Authorization: Bearer <token>` on every API call and automatically clears the session and redirects to `/login` on HTTP `401`.
 
 ### How to Test
-- **UI Walkthrough:** Open `http://localhost:3000/register`, create an `ADMIN` account (or sign in at `/login`), confirm the top bar displays **API Online · DB connected**, and confirm the sidebar displays role-appropriate modules.
+- **UI Walkthrough:** Open `http://localhost:3000/login`, select the **Admin**, **Investigator**, or **Analyst** portal tab, and sign in with the matching account (`admin@riskpulse.io` / `Admin@12345`, `investigator@riskpulse.io` / `Invest@12345`, or `analyst@riskpulse.io` / `Analyst@12345`). Verify that signing into a mismatched portal tab shows a clear role-mismatch alert, and that signing into the matching tab opens the refined light SaaS dashboard with the deep midnight-navy sidebar and live KPIs/charts.
 - **API Test (PowerShell):**
 ```powershell
 $base = "http://localhost:5000/api"

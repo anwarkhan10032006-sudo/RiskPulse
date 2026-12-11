@@ -25,56 +25,63 @@ import type { ReportSummaryData, RiskLevel } from "@/types/risk";
 
 const RISK_COLORS: Record<RiskLevel, string> = {
   low: "#10B981",
-  medium: "#38BDF8",
+  medium: "#6366F1",
   high: "#F59E0B",
   critical: "#EF4444",
+};
+
+const LIGHT_TOOLTIP = {
+  backgroundColor: "#FFFFFF",
+  borderColor: "#E2E8F0",
+  borderRadius: "0.75rem",
+  color: "#0F172A",
+  fontSize: "12px",
+  boxShadow: "0 8px 24px rgba(15, 23, 42, 0.08)",
 };
 
 export function ReportsCharts({ report }: { report: ReportSummaryData }) {
   const mounted = useIsClient();
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="grid gap-5 lg:grid-cols-3">
       <Card>
         <CardHeader>
-          <CardTitle>Transaction Analysis</CardTitle>
-          <CardDescription>
-            Flagged events vs. cleared false-positive signals
-          </CardDescription>
+          <CardTitle>Transaction Outcomes</CardTitle>
+          <CardDescription>Flagged vs cleared events</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="h-64 w-full">
             {mounted ? (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={report.transactionAnalysis}>
-                  <CartesianGrid stroke="#26354B" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="period" stroke="#64748B" fontSize={12} />
-                  <YAxis stroke="#64748B" fontSize={12} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#111B2E",
-                      borderColor: "#26354B",
-                      borderRadius: "0.75rem",
-                      color: "#F1F5F9",
-                      fontSize: "12px",
-                    }}
+                  <CartesianGrid
+                    stroke="#E2E8F0"
+                    strokeDasharray="3 3"
+                    vertical={false}
                   />
+                  <XAxis dataKey="period" stroke="#64748B" fontSize={12} />
+                  <YAxis
+                    stroke="#64748B"
+                    fontSize={12}
+                    allowDecimals={false}
+                  />
+                  <Tooltip contentStyle={LIGHT_TOOLTIP} />
                   <Bar
                     dataKey="flagged"
-                    name="Flagged Signals"
+                    name="Flagged"
                     fill="#F59E0B"
-                    radius={[4, 4, 0, 0]}
+                    radius={[6, 6, 0, 0]}
                   />
                   <Bar
                     dataKey="falsePositiveCleared"
                     name="Cleared"
                     fill="#10B981"
-                    radius={[4, 4, 0, 0]}
+                    radius={[6, 6, 0, 0]}
                   />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full w-full animate-pulse rounded-lg bg-rp-sidebar/60" />
+              <div className="h-full w-full animate-pulse rounded-xl bg-slate-100" />
             )}
           </div>
         </CardContent>
@@ -82,28 +89,26 @@ export function ReportsCharts({ report }: { report: ReportSummaryData }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Suspicious Activity Trends</CardTitle>
-          <CardDescription>
-            Category breakdown of behavioural & device anomalies
-          </CardDescription>
+          <CardTitle>Activity Trends</CardTitle>
+          <CardDescription>Unusual patterns by category</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="h-64 w-full">
             {mounted ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={report.suspiciousTrends}>
-                  <CartesianGrid stroke="#26354B" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="period" stroke="#64748B" fontSize={12} />
-                  <YAxis stroke="#64748B" fontSize={12} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#111B2E",
-                      borderColor: "#26354B",
-                      borderRadius: "0.75rem",
-                      color: "#F1F5F9",
-                      fontSize: "12px",
-                    }}
+                  <CartesianGrid
+                    stroke="#E2E8F0"
+                    strokeDasharray="3 3"
+                    vertical={false}
                   />
+                  <XAxis dataKey="period" stroke="#64748B" fontSize={12} />
+                  <YAxis
+                    stroke="#64748B"
+                    fontSize={12}
+                    allowDecimals={false}
+                  />
+                  <Tooltip contentStyle={LIGHT_TOOLTIP} />
                   <Line
                     type="monotone"
                     dataKey="accountTakeoverSignals"
@@ -114,21 +119,21 @@ export function ReportsCharts({ report }: { report: ReportSummaryData }) {
                   <Line
                     type="monotone"
                     dataKey="velocityAnomalies"
-                    name="Velocity"
-                    stroke="#8B5CF6"
+                    name="Rapid Activity"
+                    stroke="#6366F1"
                     strokeWidth={2}
                   />
                   <Line
                     type="monotone"
                     dataKey="deviceMismatches"
-                    name="Device Mismatch"
+                    name="New Device"
                     stroke="#F59E0B"
                     strokeWidth={2}
                   />
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full w-full animate-pulse rounded-lg bg-rp-sidebar/60" />
+              <div className="h-full w-full animate-pulse rounded-xl bg-slate-100" />
             )}
           </div>
         </CardContent>
@@ -136,34 +141,32 @@ export function ReportsCharts({ report }: { report: ReportSummaryData }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Risk Distribution</CardTitle>
-          <CardDescription>
-            Customer portfolio share across RiskPulse tiers
-          </CardDescription>
+          <CardTitle>Risk Levels</CardTitle>
+          <CardDescription>Accounts by risk tier</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="h-64 w-full">
             {mounted ? (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={report.riskDistribution}>
-                  <CartesianGrid stroke="#26354B" strokeDasharray="3 3" vertical={false} />
+                  <CartesianGrid
+                    stroke="#E2E8F0"
+                    strokeDasharray="3 3"
+                    vertical={false}
+                  />
                   <XAxis
                     dataKey="label"
                     stroke="#64748B"
                     fontSize={11}
                     tickFormatter={(v: string) => v.replace(" Risk", "")}
                   />
-                  <YAxis stroke="#64748B" fontSize={12} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "#111B2E",
-                      borderColor: "#26354B",
-                      borderRadius: "0.75rem",
-                      color: "#F1F5F9",
-                      fontSize: "12px",
-                    }}
+                  <YAxis
+                    stroke="#64748B"
+                    fontSize={12}
+                    allowDecimals={false}
                   />
-                  <Bar dataKey="count" name="Customers" radius={[4, 4, 0, 0]}>
+                  <Tooltip contentStyle={LIGHT_TOOLTIP} />
+                  <Bar dataKey="count" name="Customers" radius={[6, 6, 0, 0]}>
                     {report.riskDistribution.map((entry) => (
                       <Cell key={entry.level} fill={RISK_COLORS[entry.level]} />
                     ))}
@@ -171,7 +174,7 @@ export function ReportsCharts({ report }: { report: ReportSummaryData }) {
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full w-full animate-pulse rounded-lg bg-rp-sidebar/60" />
+              <div className="h-full w-full animate-pulse rounded-xl bg-slate-100" />
             )}
           </div>
         </CardContent>

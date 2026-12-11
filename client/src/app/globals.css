@@ -1,47 +1,49 @@
 @import "tailwindcss";
 
 :root {
-  /* RiskPulse Core Palette */
-  --rp-bg: #0b1220;
-  --rp-sidebar: #111b2e;
-  --rp-card: #172338;
-  --rp-card-elevated: #1d2b44;
-  --rp-border: #26354b;
+  /* RiskPulse Modern SaaS Light + Deep Navy + Indigo Palette */
+  --rp-bg: #f5f7fb;
+  --rp-sidebar: #f1f5f9;
+  --rp-nav: #0f172a;
+  --rp-nav-deep: #1e1b4b;
+  --rp-card: #ffffff;
+  --rp-card-elevated: #f8fafc;
+  --rp-border: #e2e8f0;
 
   /* Brand & Semantic Accents */
-  --rp-primary: #8b5cf6;
-  --rp-primary-hover: #7c3aed;
+  --rp-primary: #6366f1;
+  --rp-primary-hover: #4f46e5;
   --rp-success: #10b981;
   --rp-warning: #f59e0b;
   --rp-critical: #ef4444;
-  --rp-info: #38bdf8;
+  --rp-info: #0ea5e9;
 
   /* Text Hierarchy */
-  --rp-text: #f1f5f9;
-  --rp-text-secondary: #94a3b8;
+  --rp-text: #0f172a;
+  --rp-text-secondary: #475569;
   --rp-text-muted: #64748b;
 
   /* shadcn/ui Variable Mapping */
-  --background: #0b1220;
-  --foreground: #f1f5f9;
-  --card: #172338;
-  --card-foreground: #f1f5f9;
-  --popover: #172338;
-  --popover-foreground: #f1f5f9;
-  --primary: #8b5cf6;
+  --background: #f5f7fb;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #6366f1;
   --primary-foreground: #ffffff;
-  --secondary: #111b2e;
-  --secondary-foreground: #e2e8f0;
-  --muted: #111b2e;
-  --muted-foreground: #94a3b8;
-  --accent: #1d2b44;
-  --accent-foreground: #f1f5f9;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #eef2ff;
+  --accent-foreground: #312e81;
   --destructive: #ef4444;
   --destructive-foreground: #ffffff;
-  --border: #26354b;
-  --input: #26354b;
-  --ring: #8b5cf6;
-  --radius: 0.625rem;
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #6366f1;
+  --radius: 0.75rem;
 }
 
 @theme inline {
@@ -67,6 +69,8 @@
 
   --color-rp-bg: var(--rp-bg);
   --color-rp-sidebar: var(--rp-sidebar);
+  --color-rp-nav: var(--rp-nav);
+  --color-rp-nav-deep: var(--rp-nav-deep);
   --color-rp-card: var(--rp-card);
   --color-rp-card-elevated: var(--rp-card-elevated);
   --color-rp-border: var(--rp-border);
@@ -96,10 +100,10 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Subtle dark scrollbar */
+/* Clean light scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -107,10 +111,77 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--rp-border);
+  background: #cbd5e1;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #354966;
+  background: #94a3b8;
+}
+
+/* Global Dark Mode (Charcoal + Burnt Orange) */
+html[data-theme="dark"],
+html.dark {
+  color-scheme: dark;
+  --rp-bg: #191919;
+  --rp-sidebar: #201e1c;
+  --rp-card: #242424;
+  --rp-card-elevated: #2d2a27;
+  --rp-border: #38332f;
+
+  --rp-primary: #e58a4b;
+  --rp-primary-hover: #d97736;
+
+  --rp-text: #f5f3f0;
+  --rp-text-secondary: #aaa39c;
+  --rp-text-muted: #8b857e;
+
+  --background: #191919;
+  --foreground: #f5f3f0;
+  --card: #242424;
+  --card-foreground: #f5f3f0;
+  --popover: #242424;
+  --popover-foreground: #f5f3f0;
+  --primary: #e58a4b;
+  --primary-foreground: #ffffff;
+  --secondary: #2d2a27;
+  --secondary-foreground: #f5f3f0;
+  --muted: #2d2a27;
+  --muted-foreground: #aaa39c;
+  --accent: #362519;
+  --accent-foreground: #f5f3f0;
+  --border: #38332f;
+  --input: #38332f;
+  --ring: #e58a4b;
+}
+
+/* Global Table Density Preference */
+html[data-density="compact"] table th,
+html[data-density="compact"] table td {
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
+  font-size: 0.75rem;
+}
+
+/* Customer Intelligence & Charcoal + Burnt Orange Workspace Tokens (Light & Dark) */
+[data-ci-theme="light"] {
+  --ci-bg: #f7f6f3;
+  --ci-card: #ffffff;
+  --ci-subtle: #f1efe9;
+  --ci-text: #252525;
+  --ci-text-secondary: #77716b;
+  --ci-accent: #d97736;
+  --ci-accent-soft: #fdf2ea;
+  --ci-border: #e8e5df;
+}
+
+[data-ci-theme="dark"] {
+  --ci-bg: #191919;
+  --ci-card: #242424;
+  --ci-subtle: #2d2a27;
+  --ci-text: #f5f3f0;
+  --ci-text-secondary: #aaa39c;
+  --ci-accent: #e58a4b;
+  --ci-accent-soft: #362519;
+  --ci-border: #38332f;
 }

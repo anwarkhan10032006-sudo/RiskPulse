@@ -121,7 +121,7 @@ export function RecommendationsView({
           className={
             actionMessage.type === "error"
               ? "rounded-md border border-rp-critical/40 bg-rp-critical/10 px-3 py-2 text-xs text-rp-critical"
-              : "rounded-md border border-rp-success/40 bg-rp-success/10 px-3 py-2 text-xs text-emerald-300"
+              : "rounded-md border border-rp-success/40 bg-rp-success/10 px-3 py-2 text-xs text-emerald-700"
           }
         >
           {actionMessage.text}

@@ -245,7 +245,7 @@ export function MuleDetectionView({
                       data={chartData}
                       margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
                     >
-                      <CartesianGrid stroke="#26354B" strokeDasharray="3 3" />
+                      <CartesianGrid stroke="#E2E8F0" strokeDasharray="3 3" />
                       <XAxis
                         dataKey="name"
                         stroke="#94A3B8"
@@ -259,8 +259,8 @@ export function MuleDetectionView({
                       />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "#172338",
-                          borderColor: "#26354B",
+                          backgroundColor: "#FFFFFF",
+                          borderColor: "#E2E8F0",
                           borderRadius: 8,
                           color: "#F8FAFC",
                           fontSize: 12,
@@ -269,7 +269,7 @@ export function MuleDetectionView({
                       <Bar
                         dataKey="fanIn"
                         name="Incoming / Senders"
-                        fill="#8B5CF6"
+                        fill="#6366F1"
                         radius={[4, 4, 0, 0]}
                       />
                       <Bar
@@ -377,7 +377,7 @@ export function MuleDetectionView({
                           {selectedCluster.flows!.map((flow) => (
                             <div
                               key={flow.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rp-border bg-[#0B1220] px-2.5 py-2"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-rp-border bg-slate-50 px-2.5 py-2"
                             >
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-medium text-rp-text">

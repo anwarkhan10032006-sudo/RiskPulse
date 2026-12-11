@@ -3,12 +3,7 @@
 import * as React from "react";
 import {
   Activity,
-  Bot,
   Briefcase,
-  Clock,
-  GitFork,
-  Link2,
-  Network,
   Radio,
   ShieldCheck,
 } from "lucide-react";
@@ -17,22 +12,9 @@ import { cn } from "@/lib/utils";
 import { connectAlertSocket } from "@/features/alerts";
 import type { AlertItem } from "@/types/risk";
 import { CaseManagementView } from "@/features/cases";
-import { InvestigationCopilotView } from "./copilot/InvestigationCopilotView";
-import { CrossAccountLinkageView } from "./linkage/CrossAccountLinkageView";
-import { MuleDetectionView } from "./mules/MuleDetectionView";
-import { FraudNetworkView } from "./network/FraudNetworkView";
 import { RecommendationsView } from "./recommendations/RecommendationsView";
-import { AttackReplayView } from "./replay/AttackReplayView";
 
-type WorkbenchTab =
-  | "transactions"
-  | "cases"
-  | "recommendations"
-  | "linkage"
-  | "network"
-  | "mules"
-  | "replay"
-  | "copilot";
+type WorkbenchTab = "transactions" | "cases" | "recommendations";
 
 export interface FraudIntelligenceWorkbenchProps {
   initialCustomerId?: string;
@@ -47,11 +29,6 @@ const TABS: Array<{
   { id: "transactions", label: "Transactions", icon: Activity },
   { id: "cases", label: "Cases", icon: Briefcase },
   { id: "recommendations", label: "Recommendations", icon: ShieldCheck },
-  { id: "linkage", label: "Cross-Account Linkage", icon: Link2 },
-  { id: "network", label: "Fraud Network", icon: Network },
-  { id: "mules", label: "Mule Flow Analysis", icon: GitFork },
-  { id: "replay", label: "Attack Replay", icon: Clock },
-  { id: "copilot", label: "AI Copilot", icon: Bot },
 ];
 
 /**
@@ -62,15 +39,11 @@ export function FraudIntelligenceWorkbench({
   initialCustomerId,
   initialInvestigationId,
 }: FraudIntelligenceWorkbenchProps) {
-  const [activeTab, setActiveTab] = React.useState<WorkbenchTab>(
-    initialInvestigationId ? "cases" : "transactions",
-  );
+  const [activeTab, setActiveTab] = React.useState<WorkbenchTab>("cases");
   const [selectedCaseId, setSelectedCaseId] = React.useState<
     string | undefined
   >(initialInvestigationId || undefined);
-  const [selectedCustomerId, setSelectedCustomerId] = React.useState<
-    string | undefined
-  >(initialCustomerId || undefined);
+  const selectedCustomerId = initialCustomerId || undefined;
 
   const [liveAlertBanner, setLiveAlertBanner] = React.useState<AlertItem | null>(
     null,
@@ -103,11 +76,6 @@ export function FraudIntelligenceWorkbench({
 
   const handleOpenTransaction = React.useCallback(() => {
     setActiveTab("transactions");
-  }, []);
-
-  const handleOpenNetwork = React.useCallback((customerId: string) => {
-    setSelectedCustomerId(customerId);
-    setActiveTab("network");
   }, []);
 
   return (
@@ -178,48 +146,6 @@ export function FraudIntelligenceWorkbench({
         <RecommendationsView
           initialCustomerId={selectedCustomerId}
           onOpenTransaction={handleOpenTransaction}
-        />
-      ) : null}
-
-      {activeTab === "linkage" ? (
-        <CrossAccountLinkageView
-          initialCustomerId={selectedCustomerId}
-          onOpenNetwork={handleOpenNetwork}
-        />
-      ) : null}
-
-      {activeTab === "network" ? (
-        <FraudNetworkView
-          initialCustomerId={selectedCustomerId}
-          onOpenCase={handleOpenCase}
-        />
-      ) : null}
-
-      {activeTab === "mules" ? (
-        <MuleDetectionView
-          initialCustomerId={selectedCustomerId}
-          onOpenCase={handleOpenCase}
-        />
-      ) : null}
-
-      {activeTab === "replay" ? (
-        <AttackReplayView
-          initialCustomerId={selectedCustomerId}
-          initialInvestigationId={selectedCaseId}
-          onOpenCase={handleOpenCase}
-        />
-      ) : null}
-
-      {activeTab === "copilot" ? (
-        <InvestigationCopilotView
-          initialCustomerId={selectedCustomerId}
-          initialInvestigationId={selectedCaseId}
-          contextSnapshot={{
-            caseSummary: selectedCaseId
-              ? `Active investigation ${selectedCaseId}`
-              : undefined,
-            linkedAccounts: selectedCustomerId ? [selectedCustomerId] : undefined,
-          }}
         />
       ) : null}
     </div>

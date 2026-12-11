@@ -22,10 +22,10 @@ export function SheetContent({
 }: SheetContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-0 z-50 flex h-full w-full max-w-md flex-col border-rp-border bg-rp-sidebar p-6 text-rp-text shadow-xl focus:outline-none",
+          "fixed top-0 z-50 flex h-full w-full max-w-md flex-col border-rp-border bg-white p-6 text-rp-text shadow-2xl focus:outline-none",
           side === "right" ? "right-0 border-l" : "left-0 border-r",
           className,
         )}
@@ -34,7 +34,7 @@ export function SheetContent({
         {children}
         <DialogPrimitive.Close
           aria-label="Close drawer"
-          className="absolute right-4 top-4 rounded-md p-1 text-rp-text-secondary transition-colors hover:bg-rp-card hover:text-rp-text"
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
         >
           <X className="h-4 w-4" />
         </DialogPrimitive.Close>

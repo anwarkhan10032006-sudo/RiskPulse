@@ -15,343 +15,178 @@ dotenv.config();
 
 const prisma = new PrismaClient();
 
-const DEMO_EXTERNAL_IDS = [
-  'DEMO-CUST-001',
-  'DEMO-CUST-002',
-  'DEMO-CUST-003',
-  'DEMO-CUST-004',
-  'DEMO-CUST-005',
-  'DEMO-CUST-006',
-] as const;
-
 async function main(): Promise<void> {
-  console.log('🌱 Starting idempotent RiskPulse [SYNTHETIC DEMO] seed...');
+  console.log('🧹 Purging all existing records from Neon PostgreSQL...');
 
-  // 1. Upsert 3 demo staff users (preserving anwar@riskpulse.io or any existing users)
-  const passwordHash = await bcrypt.hash('Password123!', 12);
+  // Delete in dependency-safe order so every table starts completely clean
+  await prisma.auditLog.deleteMany();
+  await prisma.simulationRun.deleteMany();
+  await prisma.networkInvestigationHistory.deleteMany();
+  await prisma.investigatorFeedback.deleteMany();
+  await prisma.investigationNote.deleteMany();
+  await prisma.caseStatusHistory.deleteMany();
+  await prisma.investigationCase.deleteMany();
+  await prisma.accountRelationship.deleteMany();
+  await prisma.fraudAlert.deleteMany();
+  await prisma.riskAssessment.deleteMany();
+  await prisma.behaviourEvent.deleteMany();
+  await prisma.customerSession.deleteMany();
+  await prisma.deviceSignature.deleteMany();
+  await prisma.transaction.deleteMany();
+  await prisma.device.deleteMany();
+  await prisma.beneficiary.deleteMany();
+  await prisma.customerProfile.deleteMany();
+  await prisma.customer.deleteMany();
+  await prisma.user.deleteMany();
+
+  console.log('🌱 Seeding 3 role accounts + strictly 5 working customer/transaction records...');
+
+  // 1. Seed 3 Role-Based Staff Accounts
+  const [adminHash, investigatorHash, analystHash] = await Promise.all([
+    bcrypt.hash('Admin@12345', 12),
+    bcrypt.hash('Invest@12345', 12),
+    bcrypt.hash('Analyst@12345', 12),
+  ]);
 
   const [adminUser, investigatorUser, analystUser] = await Promise.all([
-    prisma.user.upsert({
-      where: { email: 'admin@riskpulse.io' },
-      update: {
-        name: 'Demo Admin [SYNTHETIC DEMO]',
-        passwordHash,
-        role: Role.ADMIN,
-        isActive: true,
-      },
-      create: {
+    prisma.user.create({
+      data: {
         email: 'admin@riskpulse.io',
-        passwordHash,
-        name: 'Demo Admin [SYNTHETIC DEMO]',
+        passwordHash: adminHash,
+        name: 'Aarav Kapoor',
         role: Role.ADMIN,
         isActive: true,
       },
     }),
-    prisma.user.upsert({
-      where: { email: 'investigator@riskpulse.io' },
-      update: {
-        name: 'Demo Investigator [SYNTHETIC DEMO]',
-        passwordHash,
-        role: Role.INVESTIGATOR,
-        isActive: true,
-      },
-      create: {
+    prisma.user.create({
+      data: {
         email: 'investigator@riskpulse.io',
-        passwordHash,
-        name: 'Demo Investigator [SYNTHETIC DEMO]',
+        passwordHash: investigatorHash,
+        name: 'Divya Menon',
         role: Role.INVESTIGATOR,
         isActive: true,
       },
     }),
-    prisma.user.upsert({
-      where: { email: 'analyst@riskpulse.io' },
-      update: {
-        name: 'Demo Analyst [SYNTHETIC DEMO]',
-        passwordHash,
-        role: Role.ANALYST,
-        isActive: true,
-      },
-      create: {
+    prisma.user.create({
+      data: {
         email: 'analyst@riskpulse.io',
-        passwordHash,
-        name: 'Demo Analyst [SYNTHETIC DEMO]',
+        passwordHash: analystHash,
+        name: 'Siddharth Rao',
         role: Role.ANALYST,
         isActive: true,
       },
     }),
   ]);
 
-  console.log(
-    `✔ Staff users ready: ${adminUser.email}, ${investigatorUser.email}, ${analystUser.email}`
-  );
-
-  // 2. Clean previous synthetic demo records only (cascade cleans linked demo child rows)
-  await prisma.investigationCase.deleteMany({
-    where: { caseNumber: 'CASE-2026-9001' },
-  });
-  await prisma.device.deleteMany({
-    where: { fingerprintHash: { startsWith: 'fp-demo-' } },
-  });
-  await prisma.customer.deleteMany({
-    where: { externalId: { in: [...DEMO_EXTERNAL_IDS] } },
-  });
-
   const now = Date.now();
   const minsAgo = (m: number) => new Date(now - m * 60_000);
   const hoursAgo = (h: number) => new Date(now - h * 3_600_000);
+  const daysAgo = (d: number) => new Date(now - d * 24 * 3_600_000);
 
-  // ==========================================================================
-  // GROUP A: 2 Normal Low-Risk Retail Customers (DEMO-CUST-001 & DEMO-CUST-002)
-  // ==========================================================================
-  const priya = await prisma.customer.create({
-    data: {
-      externalId: 'DEMO-CUST-001',
-      fullName: 'Priya Nair',
-      email: 'priya.nair.demo@riskpulse.example',
-      phone: '+919845011001',
-      kycStatus: KycStatus.VERIFIED,
-      riskScore: 5,
-      riskLevel: RiskLevel.LOW,
-      isFlagged: false,
-      profile: {
-        create: {
-          address: '[SYNTHETIC DEMO] 44 Indiranagar 100ft Rd',
-          city: 'Bengaluru',
-          country: 'India',
-          occupation: 'Product Designer',
-          expectedMonthlyVolume: 60000,
-          averageTransactionAmount: 3500,
-          preferredCurrency: 'INR',
-        },
-      },
-    },
+  // Ephemeral ECDSA P-256 public keys (private keys are never persisted)
+  const key1 = crypto.generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   });
-
-  const vikram = await prisma.customer.create({
-    data: {
-      externalId: 'DEMO-CUST-002',
-      fullName: 'Vikram Menon',
-      email: 'vikram.menon.demo@riskpulse.example',
-      phone: '+919845011002',
-      kycStatus: KycStatus.VERIFIED,
-      riskScore: 8,
-      riskLevel: RiskLevel.LOW,
-      isFlagged: false,
-      profile: {
-        create: {
-          address: '[SYNTHETIC DEMO] 19 Panampilly Nagar',
-          city: 'Kochi',
-          country: 'India',
-          occupation: 'Civil Engineer',
-          expectedMonthlyVolume: 85000,
-          averageTransactionAmount: 6000,
-          preferredCurrency: 'INR',
-        },
-      },
-    },
-  });
-
-  // Generate ephemeral ECDSA P-256 keypair for DEMO-CUST-001 device signature verification demo
-  // NEVER persist the private key in PostgreSQL.
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
+  const key2 = crypto.generateKeyPairSync('ec', {
     namedCurve: 'prime256v1',
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   });
 
-  const sampleChallenge = 'riskpulse-demo-challenge-2026';
-  const sampleSignatureBase64 = crypto
-    .sign('sha256', Buffer.from(sampleChallenge, 'utf8'), privateKey)
-    .toString('base64');
-
-  const priyaDevice = await prisma.device.create({
+  // 2. Seed Exactly 5 Customers (1 Low, 2 Medium, 1 High, 1 Critical)
+  const c1 = await prisma.customer.create({
     data: {
-      customerId: priya.id,
-      fingerprintHash: 'fp-demo-priya-iphone15-01',
-      deviceName: 'iPhone 15 Pro [SYNTHETIC DEMO]',
-      os: 'iOS 18',
-      browser: 'Safari',
-      isTrusted: true,
-      firstSeenAt: hoursAgo(240),
-      lastSeenAt: minsAgo(30),
-      signatures: {
-        create: {
-          publicKey,
-          algorithm: 'ECDSA-P256',
-          isActive: true,
-        },
-      },
-    },
-  });
-
-  const vikramDevice = await prisma.device.create({
-    data: {
-      customerId: vikram.id,
-      fingerprintHash: 'fp-demo-vikram-s24-02',
-      deviceName: 'Galaxy S24 [SYNTHETIC DEMO]',
-      os: 'Android 15',
-      browser: 'Chrome',
-      isTrusted: true,
-      firstSeenAt: hoursAgo(300),
-      lastSeenAt: hoursAgo(2),
-    },
-  });
-
-  // Baseline behavioural events & normal transactions for Priya & Vikram
-  await prisma.behaviourEvent.createMany({
-    data: [
-      {
-        customerId: priya.id,
-        deviceId: priyaDevice.id,
-        eventType: 'DASHBOARD_VIEW',
-        actionCategory: 'NAVIGATION',
-        durationMs: 1450,
-        metadata: { syntheticDemo: true, screen: 'overview' },
-        timestamp: hoursAgo(25),
-      },
-      {
-        customerId: priya.id,
-        deviceId: priyaDevice.id,
-        eventType: 'BENEFICIARY_SELECT',
-        actionCategory: 'PAYMENT_FLOW',
-        durationMs: 2100,
-        metadata: { syntheticDemo: true },
-        timestamp: hoursAgo(24),
-      },
-      {
-        customerId: priya.id,
-        deviceId: priyaDevice.id,
-        eventType: 'PAYMENT_CONFIRM',
-        actionCategory: 'PAYMENT_FLOW',
-        durationMs: 1850,
-        metadata: { syntheticDemo: true },
-        timestamp: minsAgo(35),
-      },
-    ],
-  });
-
-  const priyaTx = await prisma.transaction.create({
-    data: {
-      customerId: priya.id,
-      deviceId: priyaDevice.id,
-      amount: 3200,
-      currency: 'INR',
-      channel: 'UPI',
-      status: TransactionStatus.COMPLETED,
-      ipAddress: '49.207.192.11',
-      location: 'Bengaluru',
-      country: 'India',
-      latitude: 12.9716,
-      longitude: 77.5946,
-      riskScore: 5,
+      externalId: 'CUST-001',
+      fullName: 'Ananya Iyer',
+      email: 'ananya.iyer@fintech.in',
+      phone: '+919845010001',
+      kycStatus: KycStatus.VERIFIED,
+      riskScore: 12,
       riskLevel: RiskLevel.LOW,
-      timestamp: minsAgo(34),
-    },
-  });
-
-  await prisma.riskAssessment.create({
-    data: {
-      customerId: priya.id,
-      transactionId: priyaTx.id,
-      riskScore: 5,
-      riskLevel: RiskLevel.LOW,
-      triggeredSignals: [],
-      explanations: [
-        '[SYNTHETIC DEMO] Risk score 5/100 (LOW) indicates normal retail transaction matching historical baseline.',
-      ],
-      modelUsed: 'RULE_ENGINE_V1',
-      supportingEventIds: [],
-      createdAt: minsAgo(34),
-    },
-  });
-
-  const vikramTx = await prisma.transaction.create({
-    data: {
-      customerId: vikram.id,
-      deviceId: vikramDevice.id,
-      amount: 5400,
-      currency: 'INR',
-      channel: 'NEFT',
-      status: TransactionStatus.COMPLETED,
-      ipAddress: '117.211.84.20',
-      location: 'Kochi',
-      country: 'India',
-      latitude: 9.9312,
-      longitude: 76.2673,
-      riskScore: 8,
-      riskLevel: RiskLevel.LOW,
-      timestamp: hoursAgo(3),
-    },
-  });
-
-  await prisma.riskAssessment.create({
-    data: {
-      customerId: vikram.id,
-      transactionId: vikramTx.id,
-      riskScore: 8,
-      riskLevel: RiskLevel.LOW,
-      triggeredSignals: [],
-      explanations: [
-        '[SYNTHETIC DEMO] Risk score 8/100 (LOW) indicates normal retail transfer.',
-      ],
-      modelUsed: 'RULE_ENGINE_V1',
-      supportingEventIds: [],
-      createdAt: hoursAgo(3),
-    },
-  });
-
-  // ==========================================================================
-  // GROUP B: 3 Mule-Ring Cluster Customers (DEMO-CUST-003, 004, 005)
-  // Sharing device `fp-demo-mule-shared-device-99`, IP `103.45.88.210`,
-  // and beneficiary `MULE-ACC-889900`
-  // ==========================================================================
-  const SHARED_MULE_IP = '103.45.88.210';
-  const SHARED_MULE_ACCOUNT = 'MULE-ACC-889900';
-  const SHARED_MULE_FINGERPRINT = 'fp-demo-mule-shared-device-99';
-
-  const arjun = await prisma.customer.create({
-    data: {
-      externalId: 'DEMO-CUST-003',
-      fullName: 'Arjun Verma',
-      email: 'arjun.verma.demo@riskpulse.example',
-      phone: '+919845011003',
-      kycStatus: KycStatus.FLAGGED,
-      riskScore: 68,
-      riskLevel: RiskLevel.HIGH,
-      isFlagged: true,
+      isFlagged: false,
       profile: {
         create: {
-          address: '[SYNTHETIC DEMO] Sector 18',
-          city: 'Noida',
+          address: '42 Indiranagar 12th Main',
+          city: 'Bengaluru',
           country: 'India',
-          occupation: 'Freelance Consultant',
-          expectedMonthlyVolume: 40000,
-          averageTransactionAmount: 4000,
+          occupation: 'Product Manager',
+          expectedMonthlyVolume: 80000,
+          averageTransactionAmount: 4500,
           preferredCurrency: 'INR',
-          lastProfileChangeAt: hoursAgo(4),
         },
       },
     },
   });
 
-  const sneha = await prisma.customer.create({
+  const c2 = await prisma.customer.create({
     data: {
-      externalId: 'DEMO-CUST-004',
-      fullName: 'Sneha Kulkarni',
-      email: 'sneha.kulkarni.demo@riskpulse.example',
-      phone: '+919845011004',
-      kycStatus: KycStatus.FLAGGED,
-      riskScore: 72,
-      riskLevel: RiskLevel.HIGH,
-      isFlagged: true,
+      externalId: 'CUST-002',
+      fullName: 'Rohan Kulkarni',
+      email: 'rohan.kulkarni@fintech.in',
+      phone: '+919820010002',
+      kycStatus: KycStatus.VERIFIED,
+      riskScore: 42,
+      riskLevel: RiskLevel.MEDIUM,
+      isFlagged: false,
       profile: {
         create: {
-          address: '[SYNTHETIC DEMO] Kothrud Main Rd',
+          address: '18 Bandra West Pali Hill',
+          city: 'Mumbai',
+          country: 'India',
+          occupation: 'Operations Lead',
+          expectedMonthlyVolume: 120000,
+          averageTransactionAmount: 8000,
+          preferredCurrency: 'INR',
+        },
+      },
+    },
+  });
+
+  const c3 = await prisma.customer.create({
+    data: {
+      externalId: 'CUST-003',
+      fullName: 'Neha Sharma',
+      email: 'neha.sharma@fintech.in',
+      phone: '+919860010003',
+      kycStatus: KycStatus.VERIFIED,
+      riskScore: 48,
+      riskLevel: RiskLevel.MEDIUM,
+      isFlagged: false,
+      profile: {
+        create: {
+          address: '77 Baner High Street',
           city: 'Pune',
           country: 'India',
-          occupation: 'Retail Trader',
-          expectedMonthlyVolume: 45000,
-          averageTransactionAmount: 4500,
+          occupation: 'Independent Consultant',
+          expectedMonthlyVolume: 95000,
+          averageTransactionAmount: 9000,
+          preferredCurrency: 'INR',
+          lastProfileChangeAt: hoursAgo(8),
+        },
+      },
+    },
+  });
+
+  const c4 = await prisma.customer.create({
+    data: {
+      externalId: 'CUST-004',
+      fullName: 'Vikram Deshmukh',
+      email: 'vikram.deshmukh@fintech.in',
+      phone: '+919811010004',
+      kycStatus: KycStatus.FLAGGED,
+      riskScore: 74,
+      riskLevel: RiskLevel.HIGH,
+      isFlagged: true,
+      profile: {
+        create: {
+          address: '14 Connaught Circus',
+          city: 'New Delhi',
+          country: 'India',
+          occupation: 'Wholesale Trader',
+          expectedMonthlyVolume: 110000,
+          averageTransactionAmount: 10000,
           preferredCurrency: 'INR',
           lastProfileChangeAt: hoursAgo(3),
         },
@@ -359,227 +194,152 @@ async function main(): Promise<void> {
     },
   });
 
-  const kabir = await prisma.customer.create({
+  const c5 = await prisma.customer.create({
     data: {
-      externalId: 'DEMO-CUST-005',
-      fullName: 'Kabir Das',
-      email: 'kabir.das.demo@riskpulse.example',
-      phone: '+919845011005',
-      kycStatus: KycStatus.PENDING,
-      riskScore: 65,
-      riskLevel: RiskLevel.HIGH,
+      externalId: 'CUST-005',
+      fullName: 'Meera Nair',
+      email: 'meera.nair@fintech.in',
+      phone: '+919847010005',
+      kycStatus: KycStatus.FLAGGED,
+      riskScore: 94,
+      riskLevel: RiskLevel.CRITICAL,
       isFlagged: true,
       profile: {
         create: {
-          address: '[SYNTHETIC DEMO] Salt Lake Sector V',
-          city: 'Kolkata',
+          address: '29 Panampilly Nagar',
+          city: 'Kochi',
           country: 'India',
-          occupation: 'Student',
-          expectedMonthlyVolume: 20000,
-          averageTransactionAmount: 2000,
+          occupation: 'Principal Architect',
+          expectedMonthlyVolume: 140000,
+          averageTransactionAmount: 12000,
           preferredCurrency: 'INR',
+          lastProfileChangeAt: minsAgo(35),
         },
       },
     },
   });
 
-  const sharedMuleDevice = await prisma.device.create({
+  // 3. Devices & Public Keys
+  const d1 = await prisma.device.create({
     data: {
-      customerId: arjun.id,
-      fingerprintHash: SHARED_MULE_FINGERPRINT,
-      deviceName: 'Shared Emulator Android x86 [SYNTHETIC DEMO]',
-      os: 'Android 13',
-      browser: 'Chrome WebView',
-      isTrusted: false,
-      firstSeenAt: hoursAgo(12),
-      lastSeenAt: minsAgo(20),
+      customerId: c1.id,
+      fingerprintHash: 'fp-ananya-iphone15-pro',
+      deviceName: 'iPhone 15 Pro',
+      os: 'iOS 18',
+      browser: 'Safari',
+      isTrusted: true,
+      firstSeenAt: daysAgo(40),
+      lastSeenAt: hoursAgo(2),
+      signatures: {
+        create: {
+          publicKey: key1.publicKey,
+          algorithm: 'ECDSA-P256',
+          isActive: true,
+        },
+      },
     },
   });
 
-  // Shared beneficiary account across all 3 mule-ring accounts
-  const [arjunBen, snehaBen, kabirBen] = await Promise.all([
+  const d2 = await prisma.device.create({
+    data: {
+      customerId: c2.id,
+      fingerprintHash: 'fp-rohan-pixel9-pro',
+      deviceName: 'Pixel 9 Pro',
+      os: 'Android 15',
+      browser: 'Chrome',
+      isTrusted: true,
+      firstSeenAt: daysAgo(30),
+      lastSeenAt: hoursAgo(4),
+      signatures: {
+        create: {
+          publicKey: key2.publicKey,
+          algorithm: 'ECDSA-P256',
+          isActive: true,
+        },
+      },
+    },
+  });
+
+  const sharedDevice = await prisma.device.create({
+    data: {
+      customerId: c4.id,
+      fingerprintHash: 'fp-shared-android-7741',
+      deviceName: 'Redmi Note 13',
+      os: 'Android 14',
+      browser: 'Chrome Mobile',
+      isTrusted: false,
+      firstSeenAt: daysAgo(2),
+      lastSeenAt: minsAgo(25),
+    },
+  });
+
+  // 4. Beneficiaries (shared beneficiary across CUST-003, CUST-004, CUST-005 for network & mule views)
+  const SHARED_MULE_ACC = 'ACC-7741-9920';
+  const SHARED_IP = '103.54.22.19';
+
+  const [b1, b2, b3, b4, b5] = await Promise.all([
     prisma.beneficiary.create({
       data: {
-        customerId: arjun.id,
-        name: 'Apex Holdings [SYNTHETIC DEMO]',
-        accountNumber: SHARED_MULE_ACCOUNT,
-        bankCode: 'HDFC0009999',
-        relationship: 'Vendor',
-        isVerified: false,
+        customerId: c1.id,
+        name: 'Kaveri Utilities',
+        accountNumber: 'ACC-1001-2201',
+        bankCode: 'HDFC0000101',
+        relationship: 'Utility',
+        isVerified: true,
       },
     }),
     prisma.beneficiary.create({
       data: {
-        customerId: sneha.id,
-        name: 'Apex Holdings [SYNTHETIC DEMO]',
-        accountNumber: SHARED_MULE_ACCOUNT,
-        bankCode: 'HDFC0009999',
+        customerId: c2.id,
+        name: 'Sahyadri Logistics',
+        accountNumber: 'ACC-2002-3302',
+        bankCode: 'ICIC0000202',
+        relationship: 'Vendor',
+        isVerified: true,
+      },
+    }),
+    prisma.beneficiary.create({
+      data: {
+        customerId: c3.id,
+        name: 'Zenith Clearing Hub',
+        accountNumber: SHARED_MULE_ACC,
+        bankCode: 'AXIS0000774',
         relationship: 'Business',
         isVerified: false,
       },
     }),
     prisma.beneficiary.create({
       data: {
-        customerId: kabir.id,
-        name: 'Apex Holdings [SYNTHETIC DEMO]',
-        accountNumber: SHARED_MULE_ACCOUNT,
-        bankCode: 'HDFC0009999',
-        relationship: 'Friend',
+        customerId: c4.id,
+        name: 'Zenith Clearing Hub',
+        accountNumber: SHARED_MULE_ACC,
+        bankCode: 'AXIS0000774',
+        relationship: 'Supplier',
+        isVerified: false,
+      },
+    }),
+    prisma.beneficiary.create({
+      data: {
+        customerId: c5.id,
+        name: 'Zenith Clearing Hub',
+        accountNumber: SHARED_MULE_ACC,
+        bankCode: 'AXIS0000774',
+        relationship: 'External',
         isVerified: false,
       },
     }),
   ]);
 
-  // Transactions linking all 3 accounts to the shared device, IP, and beneficiary
-  for (const [cust, ben, amt, score] of [
-    [arjun, arjunBen, 28000, 68],
-    [sneha, snehaBen, 31500, 72],
-    [kabir, kabirBen, 19500, 65],
-  ] as const) {
-    const tx = await prisma.transaction.create({
-      data: {
-        customerId: cust.id,
-        beneficiaryId: ben.id,
-        deviceId: sharedMuleDevice.id,
-        amount: amt,
-        currency: 'INR',
-        channel: 'IMPS',
-        status: TransactionStatus.FLAGGED,
-        ipAddress: SHARED_MULE_IP,
-        location: 'Noida',
-        country: 'India',
-        riskScore: score,
-        riskLevel: RiskLevel.HIGH,
-        timestamp: minsAgo(45),
-      },
-    });
-
-    const assessment = await prisma.riskAssessment.create({
-      data: {
-        customerId: cust.id,
-        transactionId: tx.id,
-        riskScore: score,
-        riskLevel: RiskLevel.HIGH,
-        triggeredSignals: [
-          {
-            code: 'AMOUNT_EXTREME_DEVIATION',
-            category: 'AMOUNT',
-            points: 20,
-            maxPoints: 20,
-            description: '[SYNTHETIC DEMO] Transfer significantly exceeds customer baseline.',
-          },
-          {
-            code: 'DEVICE_UNTRUSTED_HIGH_VALUE',
-            category: 'DEVICE',
-            points: 15,
-            maxPoints: 15,
-            description: '[SYNTHETIC DEMO] High-value transfer from untrusted shared device.',
-          },
-        ],
-        explanations: [
-          `[SYNTHETIC DEMO] Risk score ${score}/100 (HIGH) is a risk indicator associated with shared device/IP/beneficiary activity, requiring investigator review.`,
-        ],
-        modelUsed: 'RULE_ENGINE_V1',
-        supportingEventIds: [],
-      },
-    });
-
-    await prisma.fraudAlert.create({
-      data: {
-        customerId: cust.id,
-        riskAssessmentId: assessment.id,
-        transactionId: tx.id,
-        title: `[SYNTHETIC DEMO] HIGH Risk Mule-Cluster Indicator (${score}/100)`,
-        description: `[SYNTHETIC DEMO] Coordinated transfer to shared beneficiary ${SHARED_MULE_ACCOUNT} from shared IP ${SHARED_MULE_IP}.`,
-        riskScore: score,
-        riskLevel: RiskLevel.HIGH,
-        status: AlertStatus.ACKNOWLEDGED,
-        acknowledgedById: investigatorUser.id,
-      },
-    });
-  }
-
-  // Explicit AccountRelationship edges connecting the cluster
-  await prisma.accountRelationship.createMany({
-    data: [
-      {
-        sourceCustomerId: arjun.id,
-        targetCustomerId: sneha.id,
-        relationshipType: 'SHARED_DEVICE',
-        sharedAttribute: SHARED_MULE_FINGERPRINT,
-        confidenceScore: 0.9,
-      },
-      {
-        sourceCustomerId: sneha.id,
-        targetCustomerId: kabir.id,
-        relationshipType: 'SHARED_BENEFICIARY',
-        sharedAttribute: SHARED_MULE_ACCOUNT,
-        confidenceScore: 0.85,
-      },
-      {
-        sourceCustomerId: arjun.id,
-        targetCustomerId: kabir.id,
-        relationshipType: 'SHARED_IP',
-        sharedAttribute: SHARED_MULE_IP,
-        confidenceScore: 0.7,
-      },
-    ],
-  });
-
-  // ==========================================================================
-  // GROUP C: 1 Compromised High-Risk Account (DEMO-CUST-006 - Meera Krishnan)
-  // Impossible travel (Bengaluru -> Frankfurt in 15 mins), high-value IMPS,
-  // rapid behavioural automation anomaly, CRITICAL RiskAssessment, OPEN Alert,
-  // and active InvestigationCase CASE-2026-9001
-  // ==========================================================================
-  const meera = await prisma.customer.create({
+  // 5. Behaviour Events (for Customer Safety & ATO analysis)
+  const c5Session = await prisma.customerSession.create({
     data: {
-      externalId: 'DEMO-CUST-006',
-      fullName: 'Meera Krishnan',
-      email: 'meera.krishnan.demo@riskpulse.example',
-      phone: '+919845011006',
-      kycStatus: KycStatus.VERIFIED,
-      riskScore: 95,
-      riskLevel: RiskLevel.CRITICAL,
-      isFlagged: true,
-      profile: {
-        create: {
-          address: '[SYNTHETIC DEMO] 88 Koramangala 4th Block',
-          city: 'Bengaluru',
-          country: 'India',
-          occupation: 'Architect',
-          expectedMonthlyVolume: 90000,
-          averageTransactionAmount: 5000,
-          preferredCurrency: 'INR',
-          lastProfileChangeAt: minsAgo(20),
-        },
-      },
-    },
-  });
-
-  const meeraTrustedDevice = await prisma.device.create({
-    data: {
-      customerId: meera.id,
-      fingerprintHash: 'fp-demo-meera-macbook-06',
-      deviceName: 'MacBook Air M3 [SYNTHETIC DEMO]',
-      os: 'macOS 15',
-      browser: 'Chrome',
-      isTrusted: true,
-      firstSeenAt: hoursAgo(500),
-      lastSeenAt: minsAgo(25),
-    },
-  });
-
-  // Historical baseline + rapid automated session events
-  const meeraAnomalySession = await prisma.customerSession.create({
-    data: {
-      customerId: meera.id,
-      tokenHash: 'demo-session-hash-meera-frankfurt',
+      customerId: c5.id,
+      tokenHash: 'sess-meera-frankfurt-01',
       ipAddress: '185.199.110.42',
-      userAgent: 'HeadlessChrome/131.0 [SYNTHETIC DEMO]',
+      userAgent: 'Chrome/131.0',
       location: 'Frankfurt, Germany',
-      startedAt: minsAgo(12),
-      expiresAt: hoursAgo(-2),
+      startedAt: minsAgo(30),
+      expiresAt: hoursAgo(-4),
       isActive: true,
     },
   });
@@ -587,88 +347,118 @@ async function main(): Promise<void> {
   await prisma.behaviourEvent.createMany({
     data: [
       {
-        customerId: meera.id,
-        deviceId: meeraTrustedDevice.id,
-        eventType: 'ACCOUNT_SUMMARY',
-        actionCategory: 'NAVIGATION',
-        durationMs: 1900,
-        metadata: { syntheticDemo: true },
-        timestamp: hoursAgo(48),
-      },
-      {
-        customerId: meera.id,
-        deviceId: meeraTrustedDevice.id,
-        eventType: 'PAYEE_LIST',
-        actionCategory: 'NAVIGATION',
-        durationMs: 2200,
-        metadata: { syntheticDemo: true },
-        timestamp: hoursAgo(24),
-      },
-      {
-        customerId: meera.id,
-        deviceId: meeraTrustedDevice.id,
-        eventType: 'BILL_PAY',
+        customerId: c1.id,
+        deviceId: d1.id,
+        eventType: 'PAYMENT_CONFIRM',
         actionCategory: 'PAYMENT_FLOW',
-        durationMs: 2050,
-        metadata: { syntheticDemo: true },
-        timestamp: hoursAgo(12),
+        durationMs: 1800,
+        timestamp: daysAgo(1),
       },
-      // Rapid scripted sequence in latest session (<150ms durations)
       {
-        customerId: meera.id,
-        sessionId: meeraAnomalySession.id,
+        customerId: c5.id,
+        sessionId: c5Session.id,
         eventType: 'BENEFICIARY_ADD',
         actionCategory: 'PROFILE_UPDATE',
-        durationMs: 85,
-        metadata: { syntheticDemo: true, automatedCadence: true },
-        timestamp: minsAgo(11),
+        durationMs: 90,
+        timestamp: minsAgo(28),
       },
       {
-        customerId: meera.id,
-        sessionId: meeraAnomalySession.id,
-        eventType: 'HIGH_VALUE_TRANSFER_INIT',
-        actionCategory: 'PAYMENT_FLOW',
-        durationMs: 92,
-        metadata: { syntheticDemo: true, automatedCadence: true },
-        timestamp: minsAgo(11),
-      },
-      {
-        customerId: meera.id,
-        sessionId: meeraAnomalySession.id,
+        customerId: c5.id,
+        sessionId: c5Session.id,
         eventType: 'TRANSFER_SUBMIT',
         actionCategory: 'PAYMENT_FLOW',
-        durationMs: 78,
-        metadata: { syntheticDemo: true, automatedCadence: true },
-        timestamp: minsAgo(10),
+        durationMs: 82,
+        timestamp: minsAgo(26),
       },
     ],
   });
 
-  // Prior normal transaction in Bengaluru 25 mins ago
-  await prisma.transaction.create({
+  // 6. Seed Strictly 5 Representative Transactions + 5 RiskAssessments
+  const tx1 = await prisma.transaction.create({
     data: {
-      customerId: meera.id,
-      deviceId: meeraTrustedDevice.id,
+      customerId: c1.id,
+      beneficiaryId: b1.id,
+      deviceId: d1.id,
       amount: 4200,
       currency: 'INR',
       channel: 'UPI',
       status: TransactionStatus.COMPLETED,
-      ipAddress: '49.37.198.55',
+      ipAddress: '49.207.180.14',
       location: 'Bengaluru',
       country: 'India',
-      latitude: 12.9352,
-      longitude: 77.6245,
-      riskScore: 4,
+      latitude: 12.9716,
+      longitude: 77.5946,
+      riskScore: 12,
       riskLevel: RiskLevel.LOW,
-      timestamp: minsAgo(25),
+      timestamp: daysAgo(3),
     },
   });
 
-  // Impossible travel high-value transaction from Frankfurt 10 mins ago (15 min gap)
-  const meeraCriticalTx = await prisma.transaction.create({
+  const tx2 = await prisma.transaction.create({
     data: {
-      customerId: meera.id,
-      amount: 95000,
+      customerId: c2.id,
+      beneficiaryId: b2.id,
+      deviceId: d2.id,
+      amount: 24500,
+      currency: 'INR',
+      channel: 'NEFT',
+      status: TransactionStatus.COMPLETED,
+      ipAddress: '117.211.90.44',
+      location: 'Mumbai',
+      country: 'India',
+      latitude: 19.076,
+      longitude: 72.8777,
+      riskScore: 42,
+      riskLevel: RiskLevel.MEDIUM,
+      timestamp: daysAgo(2),
+    },
+  });
+
+  const tx3 = await prisma.transaction.create({
+    data: {
+      customerId: c3.id,
+      beneficiaryId: b3.id,
+      deviceId: sharedDevice.id,
+      amount: 32000,
+      currency: 'INR',
+      channel: 'IMPS',
+      status: TransactionStatus.COMPLETED,
+      ipAddress: SHARED_IP,
+      location: 'Pune',
+      country: 'India',
+      latitude: 18.5204,
+      longitude: 73.8567,
+      riskScore: 48,
+      riskLevel: RiskLevel.MEDIUM,
+      timestamp: daysAgo(1),
+    },
+  });
+
+  const tx4 = await prisma.transaction.create({
+    data: {
+      customerId: c4.id,
+      beneficiaryId: b4.id,
+      deviceId: sharedDevice.id,
+      amount: 68500,
+      currency: 'INR',
+      channel: 'IMPS',
+      status: TransactionStatus.FLAGGED,
+      ipAddress: SHARED_IP,
+      location: 'New Delhi',
+      country: 'India',
+      latitude: 28.6139,
+      longitude: 77.209,
+      riskScore: 74,
+      riskLevel: RiskLevel.HIGH,
+      timestamp: hoursAgo(3),
+    },
+  });
+
+  const tx5 = await prisma.transaction.create({
+    data: {
+      customerId: c5.id,
+      beneficiaryId: b5.id,
+      amount: 125000,
       currency: 'INR',
       channel: 'IMPS',
       status: TransactionStatus.BLOCKED,
@@ -677,17 +467,120 @@ async function main(): Promise<void> {
       country: 'Germany',
       latitude: 50.1109,
       longitude: 8.6821,
-      riskScore: 95,
+      riskScore: 94,
       riskLevel: RiskLevel.CRITICAL,
-      timestamp: minsAgo(10),
+      timestamp: minsAgo(25),
     },
   });
 
-  const meeraAssessment = await prisma.riskAssessment.create({
+  await prisma.riskAssessment.create({
     data: {
-      customerId: meera.id,
-      transactionId: meeraCriticalTx.id,
-      riskScore: 95,
+      customerId: c1.id,
+      transactionId: tx1.id,
+      riskScore: 12,
+      riskLevel: RiskLevel.LOW,
+      triggeredSignals: [],
+      explanations: ['Routine transfer matching regular spending and trusted device.'],
+      supportingEventIds: [],
+      createdAt: daysAgo(3),
+    },
+  });
+
+  await prisma.riskAssessment.create({
+    data: {
+      customerId: c2.id,
+      transactionId: tx2.id,
+      riskScore: 42,
+      riskLevel: RiskLevel.MEDIUM,
+      triggeredSignals: [
+        {
+          code: 'AMOUNT_HIGH_DEVIATION',
+          category: 'AMOUNT',
+          points: 14,
+          maxPoints: 20,
+          description: 'Transfer amount is 3.1x higher than regular average.',
+        },
+      ],
+      explanations: [
+        'Moderate risk indicator: transfer is higher than typical history.',
+      ],
+      supportingEventIds: [],
+      createdAt: daysAgo(2),
+    },
+  });
+
+  await prisma.riskAssessment.create({
+    data: {
+      customerId: c3.id,
+      transactionId: tx3.id,
+      riskScore: 48,
+      riskLevel: RiskLevel.MEDIUM,
+      triggeredSignals: [
+        {
+          code: 'AMOUNT_HIGH_DEVIATION',
+          category: 'AMOUNT',
+          points: 14,
+          maxPoints: 20,
+          description: 'Transfer amount is 3.5x higher than regular average.',
+        },
+        {
+          code: 'DEVICE_UNTRUSTED',
+          category: 'DEVICE',
+          points: 8,
+          maxPoints: 15,
+          description: 'Transfer submitted from an unverified device.',
+        },
+      ],
+      explanations: [
+        'Moderate risk indicator: unverified device and elevated transfer amount.',
+      ],
+      supportingEventIds: [],
+      createdAt: daysAgo(1),
+    },
+  });
+
+  const ra4 = await prisma.riskAssessment.create({
+    data: {
+      customerId: c4.id,
+      transactionId: tx4.id,
+      riskScore: 74,
+      riskLevel: RiskLevel.HIGH,
+      triggeredSignals: [
+        {
+          code: 'AMOUNT_EXTREME_DEVIATION',
+          category: 'AMOUNT',
+          points: 20,
+          maxPoints: 20,
+          description: 'INR 68,500 is 6.8x higher than customer average (INR 10,000).',
+        },
+        {
+          code: 'DEVICE_UNTRUSTED_HIGH_VALUE',
+          category: 'DEVICE',
+          points: 15,
+          maxPoints: 15,
+          description: 'High-value transfer from an unverified shared device.',
+        },
+        {
+          code: 'CONTEXT_RECENT_PROFILE_CHANGE',
+          category: 'PROFILE_CHANGE',
+          points: 10,
+          maxPoints: 10,
+          description: 'Beneficiary added 3 hours prior to transfer.',
+        },
+      ],
+      explanations: [
+        'High risk indicator: large transfer to a newly added shared beneficiary from an unverified device.',
+      ],
+      supportingEventIds: [],
+      createdAt: hoursAgo(3),
+    },
+  });
+
+  const ra5 = await prisma.riskAssessment.create({
+    data: {
+      customerId: c5.id,
+      transactionId: tx5.id,
+      riskScore: 94,
       riskLevel: RiskLevel.CRITICAL,
       triggeredSignals: [
         {
@@ -695,127 +588,169 @@ async function main(): Promise<void> {
           category: 'AMOUNT',
           points: 20,
           maxPoints: 20,
-          description: '[SYNTHETIC DEMO] INR 95000 is 19.0x average transaction amount (5000).',
+          description: 'INR 1,25,000 is 10.4x higher than customer average (INR 12,000).',
         },
         {
           code: 'DEVICE_UNREGISTERED',
           category: 'DEVICE',
           points: 15,
           maxPoints: 15,
-          description: '[SYNTHETIC DEMO] High-value transaction submitted without a registered customer device.',
+          description: 'High-value transfer from an unrecognized device.',
         },
         {
           code: 'IP_NEW_UNSEEN_ADDRESS',
           category: 'IP_NETWORK',
           points: 15,
           maxPoints: 15,
-          description: '[SYNTHETIC DEMO] Transaction originated from unseen IP 185.199.110.42.',
+          description: 'Transfer originated from an unfamiliar foreign network.',
         },
         {
-          code: 'LOCATION_IMPOSSIBLE_TRAVEL',
+          code: 'LOCATION_COUNTRY_MISMATCH_PROFILE',
           category: 'LOCATION',
           points: 10,
           maxPoints: 10,
-          description: '[SYNTHETIC DEMO] Impossible travel: Bengaluru -> Frankfurt (~7,400 km) within 15 minutes.',
-        },
-        {
-          code: 'CONTEXT_BEHAVIOURAL_DEVIATION',
-          category: 'BEHAVIOUR',
-          points: 10,
-          maxPoints: 10,
-          description: '[SYNTHETIC DEMO] Rapid sub-100ms interaction cadence detected.',
+          description: 'Transfer location (Germany) differs from home country (India).',
         },
         {
           code: 'CONTEXT_RECENT_PROFILE_CHANGE',
           category: 'PROFILE_CHANGE',
           points: 10,
           maxPoints: 10,
-          description: '[SYNTHETIC DEMO] Profile/beneficiary changed 10 minutes before transfer.',
+          description: 'Account details changed 35 minutes before transfer.',
         },
       ],
       explanations: [
-        '[SYNTHETIC DEMO] Risk score 95/100 (CRITICAL) is a probabilistic risk indicator based on 6 triggered signals, not standalone proof of fraud.',
-        '[+20 pts | AMOUNT] INR 95,000 is 19.0x historical average (INR 5,000).',
-        '[+15 pts | DEVICE] Unregistered device used for high-value IMPS transfer.',
-        '[+15 pts | IP_NETWORK] Unseen foreign IP address (185.199.110.42).',
-        '[+10 pts | LOCATION] Impossible travel between Bengaluru and Frankfurt in 15 minutes.',
-        '[+10 pts | BEHAVIOUR] Rapid automated interaction cadence (<100ms durations).',
-        '[+10 pts | PROFILE_CHANGE] Profile updated immediately prior to transfer.',
+        'Critical risk indicator: blocked high-value overseas transfer following immediate profile edits.',
       ],
-      modelUsed: 'RULE_ENGINE_V1',
       supportingEventIds: [],
-      createdAt: minsAgo(10),
+      createdAt: minsAgo(25),
     },
   });
 
-  await prisma.fraudAlert.create({
+  // 7. 2 Active Fraud Alerts (1 HIGH, 1 CRITICAL)
+  const alert1 = await prisma.fraudAlert.create({
     data: {
-      customerId: meera.id,
-      riskAssessmentId: meeraAssessment.id,
-      transactionId: meeraCriticalTx.id,
-      title: '[SYNTHETIC DEMO] CRITICAL Account Takeover Indicator (95/100)',
+      customerId: c4.id,
+      riskAssessmentId: ra4.id,
+      transactionId: tx4.id,
+      title: 'High-Value Transfer to Shared Beneficiary',
       description:
-        '[SYNTHETIC DEMO] Blocked INR 95,000 IMPS transfer exhibiting impossible travel (Bengaluru -> Frankfurt in 15 min) and automated session cadence.',
-      riskScore: 95,
+        'Flagged INR 68,500 IMPS transfer to beneficiary ACC-7741-9920 from an unverified shared device.',
+      riskScore: 74,
+      riskLevel: RiskLevel.HIGH,
+      status: AlertStatus.OPEN,
+      assignedToId: investigatorUser.id,
+    },
+  });
+
+  const alert2 = await prisma.fraudAlert.create({
+    data: {
+      customerId: c5.id,
+      riskAssessmentId: ra5.id,
+      transactionId: tx5.id,
+      title: 'Blocked Overseas Transfer & Rapid Profile Change',
+      description:
+        'Blocked INR 1,25,000 IMPS transfer from Frankfurt immediately after beneficiary changes.',
+      riskScore: 94,
       riskLevel: RiskLevel.CRITICAL,
       status: AlertStatus.OPEN,
+      assignedToId: investigatorUser.id,
+    },
+  });
+
+  // 8. Linked Cross-Account Relationships (CUST-003 <-> CUST-004 <-> CUST-005)
+  await prisma.accountRelationship.createMany({
+    data: [
+      {
+        sourceCustomerId: c3.id,
+        targetCustomerId: c4.id,
+        relationshipType: 'SHARED_DEVICE',
+        sharedAttribute: 'fp-shared-android-7741',
+        confidenceScore: 0.9,
+      },
+      {
+        sourceCustomerId: c4.id,
+        targetCustomerId: c5.id,
+        relationshipType: 'SHARED_BENEFICIARY',
+        sharedAttribute: SHARED_MULE_ACC,
+        confidenceScore: 0.88,
+      },
+      {
+        sourceCustomerId: c3.id,
+        targetCustomerId: c5.id,
+        relationshipType: 'SHARED_BENEFICIARY',
+        sharedAttribute: SHARED_MULE_ACC,
+        confidenceScore: 0.85,
+      },
+    ],
+  });
+
+  // 9. 2 Investigation Cases with Notes
+  await prisma.investigationCase.create({
+    data: {
+      caseNumber: 'CASE-2026-1001',
+      customerId: c4.id,
+      assignedToId: investigatorUser.id,
+      title: 'Shared Beneficiary Transfer Review — Vikram Deshmukh',
+      summary:
+        'Flagged IMPS transfer of INR 68,500 to shared beneficiary ACC-7741-9920 linked across three accounts.',
+      status: CaseStatus.OPEN,
+      priority: RiskLevel.HIGH,
+      notes: {
+        create: {
+          authorId: investigatorUser.id,
+          content:
+            'Reviewing linked device and beneficiary overlap with accounts CUST-003 and CUST-005.',
+        },
+      },
     },
   });
 
   await prisma.investigationCase.create({
     data: {
-      caseNumber: 'CASE-2026-9001',
-      customerId: meera.id,
+      caseNumber: 'CASE-2026-1002',
+      customerId: c5.id,
       assignedToId: investigatorUser.id,
-      title: '[SYNTHETIC DEMO] Suspected ATO & Impossible Travel - Meera Krishnan',
+      title: 'Suspected Account Takeover — Meera Nair',
       summary:
-        '[SYNTHETIC DEMO] High-value IMPS transfer blocked after rapid profile modification, sub-100ms interaction cadence, and Bengaluru -> Frankfurt geo-velocity anomaly.',
+        'Blocked INR 1,25,000 transfer from Germany shortly after beneficiary addition and rapid session activity.',
       status: CaseStatus.IN_PROGRESS,
       priority: RiskLevel.CRITICAL,
       notes: {
         create: {
-          authorId: investigatorUser.id,
+          authorId: adminUser.id,
           content:
-            '[SYNTHETIC DEMO] Initial triage complete. Outbound IMPS transfer held in BLOCKED status pending customer voice verification.',
+            'Outbound transfer held automatically. Customer verification call scheduled.',
         },
       },
     },
   });
 
-  await prisma.auditLog.create({
-    data: {
-      userId: adminUser.id,
-      action: 'SYNTHETIC_DEMO_SEEDED',
-      entityType: 'System',
-      entityId: 'DEMO-SEED-V1',
-      details: {
-        syntheticDemo: true,
-        customersSeeded: DEMO_EXTERNAL_IDS.length,
-        caseNumber: 'CASE-2026-9001',
+  await prisma.auditLog.createMany({
+    data: [
+      {
+        userId: adminUser.id,
+        action: 'WORKSPACE_INITIALIZED',
+        entityType: 'System',
+        entityId: 'STARTER-5',
+        details: { customers: 5, transactions: 5, alerts: 2, cases: 2 },
+        ipAddress: '127.0.0.1',
       },
-      ipAddress: '127.0.0.1',
-    },
+      {
+        userId: investigatorUser.id,
+        action: 'ALERT_ASSIGNED',
+        entityType: 'FraudAlert',
+        entityId: alert2.id,
+        details: { riskLevel: 'CRITICAL', alertId: alert1.id },
+        ipAddress: '127.0.0.1',
+      },
+    ],
   });
 
-  console.log('✅ RiskPulse [SYNTHETIC DEMO] seed completed successfully!');
-  console.log('------------------------------------------------------------');
-  console.log('Demo Staff Logins (Password: Password123!):');
-  console.log('  - ADMIN:        admin@riskpulse.io');
-  console.log('  - INVESTIGATOR: investigator@riskpulse.io');
-  console.log('  - ANALYST:      analyst@riskpulse.io');
-  console.log('Sample ECDSA P-256 Device Verification Payload (POST /api/devices/verify):');
-  console.log(
-    JSON.stringify(
-      {
-        deviceId: priyaDevice.id,
-        challenge: sampleChallenge,
-        signatureBase64: sampleSignatureBase64,
-      },
-      null,
-      2
-    )
-  );
-  console.log('------------------------------------------------------------');
+  console.log('✅ Database purged and seeded with strictly 5 working records!');
+  console.log('   - Staff: 3 (admin@riskpulse.io, investigator@riskpulse.io, analyst@riskpulse.io)');
+  console.log('   - Customers: 5 | Transactions: 5 | RiskAssessments: 5 | Alerts: 2 | Cases: 2');
+  console.log(`   - Analyst account ready: ${analystUser.email}`);
 }
 
 main()

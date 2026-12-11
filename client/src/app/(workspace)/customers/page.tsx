@@ -8,7 +8,9 @@ import {
   ExternalLink,
   Eye,
   Fingerprint,
+  Loader2,
   Network,
+  Plus,
   Search,
 } from "lucide-react";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -17,10 +19,16 @@ import { LoadingState } from "@/components/shared/LoadingState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { RiskBadge } from "@/components/shared/RiskBadge";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { SyntheticDataBadge } from "@/components/shared/SyntheticDataBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Sheet,
@@ -37,6 +45,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuth } from "@/features/auth";
+import { apiClient } from "@/lib/apiClient";
 import { fetchCustomers } from "@/services/api/riskpulse";
 import type { AccountStatus, CustomerSummary, RiskLevel } from "@/types/risk";
 
@@ -48,9 +57,19 @@ function CustomersContent() {
   const { user, appPrefs } = useAuth();
 
   const [customers, setCustomers] = React.useState<CustomerSummary[]>([]);
-  const [isSynthetic, setIsSynthetic] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [creating, setCreating] = React.useState(false);
+  const [createError, setCreateError] = React.useState<string | null>(null);
+  const [newCustomer, setNewCustomer] = React.useState({
+    fullName: "",
+    email: "",
+    phone: "",
+    city: "Bengaluru",
+    country: "India",
+    averageTransactionAmount: "5000",
+  });
 
   const [searchOverride, setSearchOverride] = React.useState<{
     base: string;
@@ -77,7 +96,6 @@ function CustomersContent() {
     try {
       const result = await fetchCustomers();
       setCustomers(result.items);
-      setIsSynthetic(result.isSynthetic);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to load customer records.",
@@ -91,18 +109,15 @@ function CustomersContent() {
     let active = true;
     void fetchCustomers()
       .then((result) => {
-        if (active) {
-          setCustomers(result.items);
-          setIsSynthetic(result.isSynthetic);
-          setError(null);
-        }
+        if (!active) return;
+        setCustomers(result.items);
+        setError(null);
       })
       .catch((err) => {
-        if (active) {
-          setError(
-            err instanceof Error ? err.message : "Unable to load customer records.",
-          );
-        }
+        if (!active) return;
+        setError(
+          err instanceof Error ? err.message : "Unable to load customer records.",
+        );
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -111,6 +126,47 @@ function CustomersContent() {
       active = false;
     };
   }, []);
+
+  async function handleCreateCustomer(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCreateError(null);
+    if (!newCustomer.fullName.trim() || !newCustomer.email.trim() || !newCustomer.phone.trim()) {
+      setCreateError("Please fill in name, email, and phone.");
+      return;
+    }
+    setCreating(true);
+    try {
+      const externalId = `CUST-${Date.now().toString().slice(-6)}`;
+      await apiClient.post("/customers", {
+        externalId,
+        fullName: newCustomer.fullName.trim(),
+        email: newCustomer.email.trim(),
+        phone: newCustomer.phone.trim(),
+        kycStatus: "VERIFIED",
+        profile: {
+          city: newCustomer.city.trim() || "Bengaluru",
+          country: newCustomer.country.trim() || "India",
+          averageTransactionAmount: Number(newCustomer.averageTransactionAmount) || 5000,
+          expectedMonthlyVolume: (Number(newCustomer.averageTransactionAmount) || 5000) * 10,
+          preferredCurrency: "INR",
+        },
+      });
+      setCreateOpen(false);
+      setNewCustomer({
+        fullName: "",
+        email: "",
+        phone: "",
+        city: "Bengaluru",
+        country: "India",
+        averageTransactionAmount: "5000",
+      });
+      await loadCustomers();
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : "Unable to add customer.");
+    } finally {
+      setCreating(false);
+    }
+  }
 
   const filteredCustomers = React.useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -166,19 +222,100 @@ function CustomersContent() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Customer Overview"
-        description="Searchable directory of monitored customers, risk indicators, and device telemetry."
-        badge={
-          isSynthetic && appPrefs.showSyntheticBadges ? (
-            <SyntheticDataBadge />
-          ) : null
-        }
+        title="Customers"
+        description="Browse monitored accounts, risk status, and recent activity."
         actions={
-          <Badge variant="neutral">
-            {filteredCustomers.length} of {customers.length} customers
-          </Badge>
+          <div className="flex items-center gap-2.5">
+            <Badge variant="neutral">
+              {filteredCustomers.length} of {customers.length}
+            </Badge>
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Customer</span>
+            </Button>
+          </div>
         }
       />
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add Customer</DialogTitle>
+            <DialogDescription>
+              Create a new customer profile for live monitoring.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateCustomer} className="space-y-3.5">
+            {createError ? (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {createError}
+              </p>
+            ) : null}
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-slate-700">Full Name</label>
+              <Input
+                value={newCustomer.fullName}
+                onChange={(e) => setNewCustomer((p) => ({ ...p, fullName: e.target.value }))}
+                placeholder="Priya Nair"
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">Email</label>
+                <Input
+                  type="email"
+                  value={newCustomer.email}
+                  onChange={(e) => setNewCustomer((p) => ({ ...p, email: e.target.value }))}
+                  placeholder="priya@example.com"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">Phone</label>
+                <Input
+                  value={newCustomer.phone}
+                  onChange={(e) => setNewCustomer((p) => ({ ...p, phone: e.target.value }))}
+                  placeholder="+919876543210"
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">City</label>
+                <Input
+                  value={newCustomer.city}
+                  onChange={(e) => setNewCustomer((p) => ({ ...p, city: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">Country</label>
+                <Input
+                  value={newCustomer.country}
+                  onChange={(e) => setNewCustomer((p) => ({ ...p, country: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-slate-700">Avg Transfer (INR)</label>
+                <Input
+                  type="number"
+                  value={newCustomer.averageTransactionAmount}
+                  onChange={(e) =>
+                    setNewCustomer((p) => ({ ...p, averageTransactionAmount: e.target.value }))
+                  }
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating}>
+                {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                <span>Save Customer</span>
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Card>
         <CardContent className="grid gap-3 p-4 md:grid-cols-4">

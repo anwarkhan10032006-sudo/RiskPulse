@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Badge } from "@/components/ui/badge";
@@ -18,9 +18,11 @@ export default function SimulatorPage() {
     return (
       <div className="space-y-6">
         <PageHeader
-          title="Fraud Attack Simulator"
-          description="Stress-test RiskPulse with multi-stage ATO, velocity, shared-device, and mule scenarios."
-          badge={<Badge variant="warning">Restricted to Investigator &amp; Admin</Badge>}
+          title="Attack Simulator"
+          description="Choose a fraud scenario, run the simulation, and see whether RiskPulse detects it."
+          badge={
+            <Badge variant="warning">Restricted to Investigator &amp; Admin</Badge>
+          }
         />
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
@@ -38,24 +40,10 @@ export default function SimulatorPage() {
   }
 
   return (
-    <React.Suspense fallback={<LoadingState title="Loading Attack Simulator..." />}>
-      <div className="space-y-6">
-        <PageHeader
-          title="Fraud Attack Simulator"
-          description="Executes isolated synthetic scenarios directly through RiskPulse's live detection pipeline (`RULE_ENGINE_V2`)."
-          badge={<Badge variant="warning">Isolated Pipeline Stress-Test</Badge>}
-          actions={
-            <Button asChild variant="outline" size="sm">
-              <Link href="/notifications">
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Real-Time Alert Centre</span>
-              </Link>
-            </Button>
-          }
-        />
-
-        <AttackSimulatorView />
-      </div>
+    <React.Suspense
+      fallback={<LoadingState title="Loading Attack Simulator..." />}
+    >
+      <AttackSimulatorView />
     </React.Suspense>
   );
 }

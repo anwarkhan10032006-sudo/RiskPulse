@@ -26,12 +26,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { ROUTE_TITLES } from "@/config/navigation";
 import { useAuth } from "@/features/auth";
+import { shouldNotifyForAlert } from "@/features/settings/preferences";
 import {
   connectAlertSocket,
   getRealtimeAlertStatus,
   type RealtimeStatusInfo,
 } from "@/lib/socket";
 import { cn } from "@/lib/utils";
+import type { AlertItem } from "@/types/risk";
 
 interface TopNavProps {
   onOpenMobileNav: () => void;
@@ -40,26 +42,44 @@ interface TopNavProps {
 export function TopNav({ onOpenMobileNav }: TopNavProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, notificationPrefs, logout } = useAuth();
   const [searchQuery, setSearchQuery] = React.useState("");
   const [realtimeStatus, setRealtimeStatus] =
     React.useState<RealtimeStatusInfo>(() => getRealtimeAlertStatus());
   const [hasNewLiveAlert, setHasNewLiveAlert] = React.useState(false);
+  const [liveToastAlert, setLiveToastAlert] = React.useState<AlertItem | null>(
+    null,
+  );
+  const prefsRef = React.useRef(notificationPrefs);
+
+  React.useEffect(() => {
+    prefsRef.current = notificationPrefs;
+  }, [notificationPrefs]);
 
   React.useEffect(() => {
     if (!isAuthenticated) return;
     const disconnect = connectAlertSocket({
       onStatusChange: setRealtimeStatus,
-      onAlertCreated: () => setHasNewLiveAlert(true),
+      onAlertCreated: (alert) => {
+        if (!shouldNotifyForAlert(alert, prefsRef.current)) return;
+        setHasNewLiveAlert(true);
+        setLiveToastAlert(alert);
+      },
       onAlertUpdated: () => {},
     });
     return () => disconnect();
   }, [isAuthenticated]);
 
+  const showLiveAlertDot =
+    hasNewLiveAlert && notificationPrefs.realtimeBrowserBanner;
+  const visibleLiveToast = notificationPrefs.realtimeBrowserBanner
+    ? liveToastAlert
+    : null;
+
   const baseSegment = `/${pathname.split("/").filter(Boolean)[0] ?? ""}`;
   const currentTitle =
     ROUTE_TITLES[pathname] ??
-    (pathname.startsWith("/customers/") ? "Customer Detail" : undefined) ??
+    (pathname.startsWith("/customers/") ? "Customer Profile" : undefined) ??
     ROUTE_TITLES[baseSegment] ??
     "RiskPulse";
 
@@ -77,7 +97,7 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
   const isError = realtimeStatus.state === "error";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-rp-border bg-rp-bg/95 backdrop-blur-xs">
+    <header className="sticky top-0 z-30 border-b border-rp-border bg-rp-card/95 backdrop-blur-md">
       <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Button
@@ -90,7 +110,7 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
           >
             <Menu className="h-4 w-4" />
           </Button>
-          <h1 className="truncate text-sm font-semibold text-rp-text sm:text-base">
+          <h1 className="truncate text-base font-semibold tracking-tight text-rp-text">
             {currentTitle}
           </h1>
         </div>
@@ -106,26 +126,23 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search customers..."
-              aria-label="Global search"
-              className="h-9 bg-rp-sidebar pl-9 text-xs"
+              aria-label="Search customers"
+              className="h-9 bg-rp-bg pl-9 text-xs"
             />
           </form>
 
-          <div
-            className="hidden items-center gap-1.5 rounded-full border border-rp-border bg-rp-card px-2.5 py-1 text-[11px] font-medium text-rp-text-secondary sm:inline-flex"
-            title={realtimeStatus.endpoint ?? "Real-time Socket.IO stream"}
-          >
+          <div className="hidden items-center gap-1.5 rounded-full border border-rp-border bg-rp-bg px-2.5 py-1 text-[11px] font-medium text-rp-text-secondary sm:inline-flex">
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
                 isLive
-                  ? "animate-pulse bg-emerald-400"
+                  ? "animate-pulse bg-emerald-500"
                   : isError
-                    ? "bg-amber-400"
-                    : "bg-slate-500",
+                    ? "bg-amber-500"
+                    : "bg-slate-400",
               )}
             />
-            <span>{isLive ? "Live" : isError ? "Reconnecting" : "Standby"}</span>
+            <span>{isLive ? "Live" : isError ? "Connecting" : "Standby"}</span>
           </div>
 
           <Button
@@ -134,12 +151,15 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
             size="icon"
             aria-label="Open alerts"
             className="relative"
-            onClick={() => setHasNewLiveAlert(false)}
+            onClick={() => {
+              setHasNewLiveAlert(false);
+              setLiveToastAlert(null);
+            }}
           >
             <Link href="/notifications">
               <Bell className="h-4 w-4 text-rp-text-secondary" />
-              {hasNewLiveAlert ? (
-                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rp-critical" />
+              {showLiveAlertDot ? (
+                <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500" />
               ) : null}
             </Link>
           </Button>
@@ -147,10 +167,10 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" className="gap-2 px-2.5">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rp-primary/20 text-xs font-semibold text-rp-primary">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rp-primary/15 text-xs font-semibold text-rp-primary">
                   {user.avatarInitials}
                 </span>
-                <span className="hidden text-xs font-medium sm:inline">
+                <span className="hidden text-xs font-medium text-rp-text sm:inline">
                   {user.role}
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 text-rp-text-muted" />
@@ -192,7 +212,7 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => void logout()}
-                className="text-red-300 focus:text-red-200"
+                className="text-rose-600 focus:bg-rose-500/10 focus:text-rose-500"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 <span>Sign Out</span>
@@ -201,6 +221,37 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
           </DropdownMenu>
         </div>
       </div>
+
+      {visibleLiveToast ? (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 border-t border-rp-border bg-rp-primary/10 px-4 py-2 text-xs text-rp-text sm:px-6"
+        >
+          <span className="truncate">
+            <strong className="capitalize">{visibleLiveToast.severity} alert:</strong>{" "}
+            {visibleLiveToast.title}
+          </span>
+          <div className="flex shrink-0 items-center gap-3">
+            <Link
+              href="/notifications"
+              onClick={() => {
+                setHasNewLiveAlert(false);
+                setLiveToastAlert(null);
+              }}
+              className="font-semibold text-rp-primary underline"
+            >
+              View
+            </Link>
+            <button
+              type="button"
+              onClick={() => setLiveToastAlert(null)}
+              className="text-rp-text-secondary underline hover:text-rp-text cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
     </header>
   );
 }

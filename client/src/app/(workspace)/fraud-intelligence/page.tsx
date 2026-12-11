@@ -52,7 +52,7 @@ function FraudIntelligenceContent() {
       <PageHeader
         title="Fraud Intelligence & Investigation"
         description="Real-time transaction monitoring, case management, cross-account signals, and verification recommendations."
-        badge={<Badge variant="default">Person 4 Module Active</Badge>}
+        badge={null}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="outline" size="sm">

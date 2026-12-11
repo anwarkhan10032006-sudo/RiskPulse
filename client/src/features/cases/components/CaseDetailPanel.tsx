@@ -190,7 +190,7 @@ export function CaseDetailPanel({
             className={
               actionMessage.type === "error"
                 ? "rounded-md border border-rp-critical/40 bg-rp-critical/10 px-3 py-2 text-xs text-rp-critical"
-                : "flex items-center gap-2 rounded-md border border-rp-success/40 bg-rp-success/10 px-3 py-2 text-xs text-emerald-300"
+                : "flex items-center gap-2 rounded-md border border-rp-success/40 bg-rp-success/10 px-3 py-2 text-xs text-emerald-700"
             }
           >
             {actionMessage.type === "success" ? (
@@ -210,7 +210,7 @@ export function CaseDetailPanel({
             {caseItem.summary}
           </p>
           {caseItem.escalationReason ? (
-            <p className="rounded bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-300">
+            <p className="rounded bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700">
               Escalation Reason: {caseItem.escalationReason}
             </p>
           ) : null}
@@ -469,7 +469,7 @@ export function CaseDetailPanel({
         <div className="space-y-2 rounded-lg border border-rp-border bg-rp-sidebar/50 p-3">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-rp-text">
             <ShieldCheck className="h-3.5 w-3.5 text-rp-primary" />
-            <span>Customer Intelligence Context (Person 3)</span>
+            <span>Customer Safety Context</span>
           </div>
           {caseItem.customerIntelligence ? (
             <div className="grid grid-cols-2 gap-2 text-xs text-rp-text-secondary">

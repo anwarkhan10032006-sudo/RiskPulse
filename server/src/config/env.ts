@@ -19,6 +19,12 @@ const envSchema = z.object({
     : z.string().min(1).default('riskpulse-dev-secret-change-in-production'),
   JWT_EXPIRES_IN: z.string().min(1).default('1d'),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
+  GEMINI_API_KEY: z.string().trim().optional().default(''),
+  GEMINI_MODEL: z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : 'gemini-4-hydrogen')),
 });
 
 const parsed = envSchema.safeParse(process.env);

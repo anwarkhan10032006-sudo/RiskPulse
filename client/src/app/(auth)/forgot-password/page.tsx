@@ -66,7 +66,7 @@ export default function ForgotPasswordPage() {
       <form onSubmit={handleSubmit} noValidate>
         <CardContent className="space-y-4">
           {resultMessage ? (
-            <div className="flex items-start gap-2 rounded-lg border border-rp-success/40 bg-rp-success/10 p-3 text-xs text-emerald-200">
+            <div className="flex items-start gap-2 rounded-lg border border-rp-success/40 bg-rp-success/10 p-3 text-xs text-emerald-700">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-rp-success" />
               <span>{resultMessage}</span>
             </div>

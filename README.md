@@ -178,7 +178,18 @@ npm run dev:client
 | `npm run typecheck:server` | Runs `tsc --noEmit` inside `server/` |
 | `npm run typecheck:client` | Runs `tsc --noEmit` inside `client/` |
 
-*(Optional: for local demos only, run `npm run seed:server` to populate `[SYNTHETIC DEMO]` data. The seeder never executes automatically on `build` or `start`.)*
+*(Optional: to reset and populate the 5-record starter dataset + 3 role accounts, run `npm run seed:server`. The seeder never executes automatically on `build` or `start`.)*
+
+### 5. Role-Separated Login Portals & Starter Accounts
+Visit `http://localhost:3000/login` and select the matching portal tab (**Admin**, **Investigator**, or **Analyst**):
+
+| Portal Tab | Role | Email | Password |
+| :--- | :--- | :--- | :--- |
+| **Admin Portal** | `ADMIN` | `admin@riskpulse.io` | `Admin@12345` |
+| **Investigator Portal** | `INVESTIGATOR` | `investigator@riskpulse.io` | `Invest@12345` |
+| **Analyst Portal** | `ANALYST` | `analyst@riskpulse.io` | `Analyst@12345` |
+
+The starter dataset seeds strictly **5 customers** (`CUST-001`..`CUST-005`), **5 transactions**, **5 risk assessments**, **2 active alerts** (`HIGH` & `CRITICAL`), **2 investigation cases** (`CASE-2026-1001`, `CASE-2026-1002`), and linked cross-account relationships across `CUST-003`, `CUST-004`, and `CUST-005`.
 
 ---
 

@@ -11,10 +11,10 @@ interface KpiCardProps {
 }
 
 const TONE_CLASSES: Record<NonNullable<KpiCardProps["tone"]>, string> = {
-  default: "bg-rp-primary/15 text-rp-primary",
-  success: "bg-rp-success/15 text-rp-success",
-  warning: "bg-rp-warning/15 text-rp-warning",
-  critical: "bg-rp-critical/15 text-rp-critical",
+  default: "bg-indigo-50 text-indigo-600 border-indigo-100",
+  success: "bg-emerald-50 text-emerald-600 border-emerald-100",
+  warning: "bg-amber-50 text-amber-600 border-amber-100",
+  critical: "bg-rose-50 text-rose-600 border-rose-100",
 };
 
 export function KpiCard({
@@ -25,25 +25,25 @@ export function KpiCard({
   tone = "default",
 }: KpiCardProps) {
   return (
-    <Card>
+    <Card className="transition-shadow hover:shadow-md">
       <CardContent className="p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="text-xs font-medium text-rp-text-secondary">{label}</p>
-            <p className="text-2xl font-semibold tracking-tight text-rp-text">
+            <p className="text-xs font-medium text-slate-500">{label}</p>
+            <p className="text-2xl font-bold tracking-tight text-slate-900">
               {value}
             </p>
           </div>
           <div
             className={cn(
-              "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rp-border/70",
+              "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border",
               TONE_CLASSES[tone],
             )}
           >
             <Icon className="h-5 w-5" />
           </div>
         </div>
-        <p className="mt-3 text-xs text-rp-text-muted">{sublabel}</p>
+        <p className="mt-3 text-xs text-slate-500">{sublabel}</p>
       </CardContent>
     </Card>
   );

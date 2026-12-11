@@ -154,6 +154,10 @@ export interface ReportSummaryData {
   isSynthetic: boolean;
 }
 
+export type ThemePreference = "light" | "dark" | "system";
+export type TableDensityPreference = "comfortable" | "compact";
+export type AutoRefreshIntervalSeconds = 0 | 15 | 30 | 60 | 300;
+
 export interface UserNotificationPreferences {
   criticalAlerts: boolean;
   highAlerts: boolean;
@@ -164,7 +168,8 @@ export interface UserNotificationPreferences {
 }
 
 export interface UserAppPreferences {
-  tableDensity: "comfortable" | "compact";
-  autoRefreshSeconds: 30 | 60 | 0;
+  theme: ThemePreference;
+  tableDensity: TableDensityPreference;
+  autoRefreshSeconds: AutoRefreshIntervalSeconds;
   showSyntheticBadges: boolean;
 }

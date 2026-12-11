@@ -17,6 +17,13 @@ import type {
   UserAppPreferences,
   UserNotificationPreferences,
 } from "@/types/risk";
+import {
+  applyWorkspacePreferencesToDocument,
+  DEFAULT_APP_PREFS,
+  DEFAULT_NOTIFICATION_PREFS,
+  loadStoredPreferences,
+  saveStoredPreferences,
+} from "@/features/settings/preferences";
 
 interface AuthContextValue {
   user: AuthUser;
@@ -43,21 +50,6 @@ const DEFAULT_USER: AuthUser = {
   avatarInitials: "AD",
 };
 
-const DEFAULT_NOTIFICATION_PREFS: UserNotificationPreferences = {
-  criticalAlerts: true,
-  highAlerts: true,
-  mediumAlerts: true,
-  lowAlerts: false,
-  emailDigest: true,
-  realtimeBrowserBanner: true,
-};
-
-const DEFAULT_APP_PREFS: UserAppPreferences = {
-  tableDensity: "comfortable",
-  autoRefreshSeconds: 30,
-  showSyntheticBadges: true,
-};
-
 const DEMO_USER_STORAGE_KEY = "riskpulse_demo_profile";
 
 const AuthContext = React.createContext<AuthContextValue | null>(null);
@@ -76,6 +68,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     React.useState<UserNotificationPreferences>(DEFAULT_NOTIFICATION_PREFS);
   const [appPrefs, setAppPrefs] =
     React.useState<UserAppPreferences>(DEFAULT_APP_PREFS);
+  const [prefsHydrated, setPrefsHydrated] = React.useState(false);
+
+  // Hydrate persisted workspace preferences on mount without synchronous setState
+  React.useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      const stored = loadStoredPreferences();
+      setNotificationPrefs(stored.notificationPrefs);
+      setAppPrefs(stored.appPrefs);
+      setPrefsHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Apply theme & table density to documentElement and subscribe to system theme changes
+  React.useEffect(() => {
+    if (!prefsHydrated) return;
+    applyWorkspacePreferencesToDocument(appPrefs);
+
+    if (appPrefs.theme !== "system" || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleMediaChange = () => {
+      applyWorkspacePreferencesToDocument(appPrefs);
+    };
+    mediaQuery.addEventListener("change", handleMediaChange);
+    return () => mediaQuery.removeEventListener("change", handleMediaChange);
+  }, [appPrefs, prefsHydrated]);
+
+  const updateNotificationPrefs = React.useCallback(
+    (next: UserNotificationPreferences) => {
+      setNotificationPrefs(next);
+      saveStoredPreferences({ notificationPrefs: next, appPrefs });
+    },
+    [appPrefs],
+  );
+
+  const updateAppPrefs = React.useCallback(
+    (next: UserAppPreferences) => {
+      setAppPrefs(next);
+      saveStoredPreferences({ notificationPrefs, appPrefs: next });
+      applyWorkspacePreferencesToDocument(next);
+    },
+    [notificationPrefs],
+  );
 
   const persistUiState = React.useCallback(
     (nextUser: AuthUser, nextAuth: boolean, nextDemo: boolean) => {
@@ -238,8 +277,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSessionUser,
       setPreviewRole,
       updateProfileState,
-      updateNotificationPrefs: setNotificationPrefs,
-      updateAppPrefs: setAppPrefs,
+      updateNotificationPrefs,
+      updateAppPrefs,
       logout,
     }),
     [
@@ -251,6 +290,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSessionUser,
       setPreviewRole,
       updateProfileState,
+      updateNotificationPrefs,
+      updateAppPrefs,
       logout,
     ],
   );

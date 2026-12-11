@@ -21,7 +21,6 @@ import {
   UserCircle,
   Users,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { getNavigationForRole } from "@/config/navigation";
 import { useAuth } from "@/features/auth";
 import { cn } from "@/lib/utils";
@@ -63,21 +62,21 @@ export function Sidebar({
   const items = getNavigationForRole(user.role);
 
   const sections: Array<{ key: NavigationItem["section"]; title: string }> = [
-    { key: "core", title: "Monitoring" },
-    { key: "modules", title: "Intelligence" },
-    { key: "account", title: "System" },
+    { key: "core", title: "Overview" },
+    { key: "modules", title: "Protection" },
+    { key: "account", title: "Account" },
   ];
 
   return (
     <aside
       className={cn(
-        "flex h-full flex-col border-r border-rp-border bg-rp-sidebar transition-[width] duration-200",
+        "flex h-full flex-col overflow-hidden border-r border-slate-800/80 bg-gradient-to-b from-[#0F172A] via-[#131B36] to-[#1E1B4B] text-slate-200 transition-[width] duration-200",
         collapsed ? "w-16" : "w-64",
       )}
     >
       <div
         className={cn(
-          "flex h-16 items-center border-b border-rp-border",
+          "flex h-16 items-center border-b border-white/10",
           collapsed ? "justify-center px-2" : "justify-between px-4",
         )}
       >
@@ -86,16 +85,16 @@ export function Sidebar({
           className="flex min-w-0 items-center gap-2.5"
           title="RiskPulse"
         >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rp-primary/15 text-rp-primary ring-1 ring-rp-primary/30">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
             <ShieldCheck className="h-5 w-5" />
           </div>
           {!collapsed ? (
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold tracking-tight text-rp-text">
+              <p className="truncate text-sm font-semibold tracking-tight text-white">
                 RiskPulse
               </p>
-              <p className="truncate text-[11px] text-rp-text-secondary">
-                Risk Operations
+              <p className="truncate text-[11px] text-slate-400">
+                Fraud Protection
               </p>
             </div>
           ) : null}
@@ -106,7 +105,7 @@ export function Sidebar({
             type="button"
             onClick={onToggleCollapse}
             aria-label="Collapse sidebar"
-            className="rounded-md p-1.5 text-rp-text-muted transition-colors hover:bg-rp-card hover:text-rp-text"
+            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -114,7 +113,7 @@ export function Sidebar({
       </div>
 
       <nav
-        className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4"
+        className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-white/15"
         aria-label="Primary Navigation"
       >
         {sections.map((section) => {
@@ -126,7 +125,7 @@ export function Sidebar({
           return (
             <div key={section.key} className="space-y-1">
               {!collapsed ? (
-                <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-rp-text-muted">
+                <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400/80">
                   {section.title}
                 </p>
               ) : null}
@@ -144,20 +143,20 @@ export function Sidebar({
                       onClick={onNavigate}
                       title={collapsed ? item.label : undefined}
                       className={cn(
-                        "flex items-center rounded-lg text-sm font-medium transition-colors",
+                        "flex items-center rounded-xl text-sm font-medium transition-all",
                         collapsed
                           ? "justify-center p-2.5"
-                          : "justify-between px-2.5 py-2",
+                          : "justify-between px-3 py-2",
                         isActive
-                          ? "bg-rp-primary/15 text-white ring-1 ring-rp-primary/35"
-                          : "text-rp-text-secondary hover:bg-rp-card hover:text-rp-text",
+                          ? "bg-gradient-to-r from-indigo-500 to-violet-600 text-white shadow-sm"
+                          : "text-slate-300 hover:bg-white/8 hover:text-white",
                       )}
                     >
                       <span className="flex items-center gap-2.5 truncate">
                         <Icon
                           className={cn(
                             "h-4 w-4 shrink-0",
-                            isActive ? "text-rp-primary" : "text-rp-text-muted",
+                            isActive ? "text-white" : "text-slate-400",
                           )}
                         />
                         {!collapsed ? (
@@ -173,29 +172,27 @@ export function Sidebar({
         })}
       </nav>
 
-      <div className="border-t border-rp-border p-3">
+      <div className="border-t border-white/10 p-3">
         {collapsed && onToggleCollapse ? (
           <button
             type="button"
             onClick={onToggleCollapse}
             aria-label="Expand sidebar"
-            className="flex w-full items-center justify-center rounded-lg border border-rp-border bg-rp-card/70 p-2 text-rp-text-secondary hover:text-rp-text"
+            className="flex w-full items-center justify-center rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white"
           >
             <ChevronRight className="h-4 w-4" />
           </button>
         ) : (
-          <div className="rounded-lg border border-rp-border bg-rp-card/70 px-3 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-medium text-rp-text">
+          <div className="flex w-full items-center gap-2.5 overflow-hidden rounded-xl border border-white/10 bg-white/5 px-3 py-2.5">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-500/30 text-xs font-semibold text-indigo-200 ring-1 ring-indigo-400/40">
+              {user.avatarInitials}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-white">
                 {user.name}
-              </span>
-              <Badge variant="default" className="shrink-0 text-[10px]">
-                {user.role}
-              </Badge>
+              </p>
+              <p className="truncate text-[11px] text-slate-400">{user.role}</p>
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-rp-text-secondary">
-              {user.email}
-            </p>
           </div>
         )}
       </div>

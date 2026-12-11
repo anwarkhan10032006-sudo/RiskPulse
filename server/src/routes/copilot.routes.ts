@@ -8,12 +8,26 @@ import { validate } from '../middleware/validate.middleware';
 const router = Router();
 
 const copilotQuerySchema = {
-  body: z.object({
-    prompt: z.string().trim().min(2, 'Prompt is required').max(2000),
-    caseId: z.string().trim().min(1).optional(),
-    customerId: z.string().trim().min(1).optional(),
-    transactionId: z.string().trim().min(1).optional(),
-  }),
+  body: z
+    .object({
+      message: z
+        .string()
+        .trim()
+        .min(1, 'Message cannot be empty')
+        .max(1500, 'Message cannot exceed 1500 characters')
+        .optional(),
+      prompt: z
+        .string()
+        .trim()
+        .min(1, 'Message cannot be empty')
+        .max(1500, 'Message cannot exceed 1500 characters')
+        .optional(),
+      conversationId: z.string().trim().min(1).max(120).optional(),
+    })
+    .refine((data) => Boolean(data.message || data.prompt), {
+      message: 'Message is required',
+      path: ['message'],
+    }),
 };
 
 router.use(authenticate);
@@ -24,5 +38,12 @@ router.post(
   validate(copilotQuerySchema),
   copilotController.queryCopilot
 );
+
+router.delete(
+  '/conversations/:conversationId',
+  copilotController.clearConversation
+);
+
+router.post('/clear', copilotController.clearConversation);
 
 export default router;

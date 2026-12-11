@@ -8,15 +8,50 @@ export async function queryCopilot(
   next: NextFunction
 ): Promise<void> {
   try {
-    if (!req.user) throw new ApiError(401, 'Authentication required');
-    const result = await copilotService.runGroundedCopilotQuery(
-      req.body,
-      req.user.id,
+    if (!req.user) {
+      throw new ApiError(401, 'Authentication required');
+    }
+
+    const message: string = req.body.message ?? req.body.prompt;
+    const result = await copilotService.runGeminiCopilotQuery(
+      {
+        message,
+        conversationId: req.body.conversationId,
+      },
+      { id: req.user.id, role: req.user.role },
       req.ip
     );
+
     res.status(200).json({
       success: true,
       data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function clearConversation(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) {
+      throw new ApiError(401, 'Authentication required');
+    }
+
+    const conversationId =
+      (req.params.conversationId ? String(req.params.conversationId) : undefined) ??
+      (typeof req.body?.conversationId === 'string'
+        ? req.body.conversationId
+        : undefined);
+
+    copilotService.clearCopilotConversation(req.user.id, conversationId);
+
+    res.status(200).json({
+      success: true,
+      message: 'Conversation cleared',
     });
   } catch (error) {
     next(error);

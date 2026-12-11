@@ -236,13 +236,13 @@ export function AttackReplayView({
             <CardContent className="h-52 pt-4">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#26354B" />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                   <XAxis dataKey="step" stroke="#94A3B8" fontSize={12} />
                   <YAxis domain={[0, 100]} stroke="#94A3B8" fontSize={12} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "#111B2E",
-                      borderColor: "#26354B",
+                      backgroundColor: "#FFFFFF",
+                      borderColor: "#E2E8F0",
                       fontSize: "12px",
                     }}
                   />
@@ -250,8 +250,8 @@ export function AttackReplayView({
                     type="monotone"
                     dataKey="score"
                     name="Cumulative Risk"
-                    stroke="#8B5CF6"
-                    fill="#8B5CF6"
+                    stroke="#6366F1"
+                    fill="#6366F1"
                     fillOpacity={0.2}
                   />
                 </AreaChart>
