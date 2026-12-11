@@ -3,11 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   BarChart3,
   Bell,
+  Bot,
   Fingerprint,
+  GitFork,
   LayoutDashboard,
   Network,
+  Play,
+  Scale,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -30,6 +35,11 @@ const ICON_MAP: Record<NavigationItem["icon"], React.ComponentType<{ className?:
   settings: Settings,
   "user-circle": UserCircle,
   "shield-alert": ShieldAlert,
+  "git-fork": GitFork,
+  bot: Bot,
+  play: Play,
+  scale: Scale,
+  activity: Activity,
 };
 
 interface SidebarProps {

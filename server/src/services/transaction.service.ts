@@ -1,6 +1,7 @@
 import { Prisma, TransactionStatus } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { evaluateTransactionRisk } from '../risk-engine/scorer';
+import { emitTransactionCreated } from '../sockets/alert.socket';
 import { ApiError } from '../utils/ApiError';
 import {
   CreateTransactionInput,
@@ -52,6 +53,7 @@ export async function ingestTransaction(input: CreateTransactionInput) {
       country: input.country ?? null,
       latitude: input.latitude ?? null,
       longitude: input.longitude ?? null,
+      isSimulation: Boolean(input.isSimulation),
       timestamp: input.timestamp ?? new Date(),
     },
   });
@@ -68,8 +70,16 @@ export async function ingestTransaction(input: CreateTransactionInput) {
     include: {
       beneficiary: true,
       device: true,
+      riskAssessment: true,
+      customer: {
+        select: { id: true, externalId: true, fullName: true },
+      },
     },
   });
+
+  if (!transaction.isSimulation) {
+    emitTransactionCreated(transaction);
+  }
 
   return {
     transaction,
@@ -79,10 +89,21 @@ export async function ingestTransaction(input: CreateTransactionInput) {
 }
 
 export async function listTransactions(query: ListTransactionsQuery) {
-  const { status, riskLevel, customerId, minAmount, maxAmount, page, limit } =
-    query;
+  const {
+    status,
+    riskLevel,
+    customerId,
+    minAmount,
+    maxAmount,
+    includeSimulation,
+    page,
+    limit,
+  } = query;
 
   const where: Prisma.TransactionWhereInput = {};
+  if (!includeSimulation) {
+    where.isSimulation = false;
+  }
   if (status) where.status = status;
   if (riskLevel) where.riskLevel = riskLevel;
   if (customerId) where.customerId = customerId;
@@ -100,7 +121,19 @@ export async function listTransactions(query: ListTransactionsQuery) {
       where,
       include: {
         customer: {
-          select: { id: true, externalId: true, fullName: true, email: true },
+          select: {
+            id: true,
+            externalId: true,
+            fullName: true,
+            email: true,
+            profile: {
+              select: {
+                averageTransactionAmount: true,
+                expectedMonthlyVolume: true,
+                preferredCurrency: true,
+              },
+            },
+          },
         },
         beneficiary: true,
         device: {
@@ -110,6 +143,12 @@ export async function listTransactions(query: ListTransactionsQuery) {
             deviceName: true,
             isTrusted: true,
           },
+        },
+        riskAssessment: true,
+        fraudAlerts: {
+          select: { id: true, status: true, riskLevel: true },
+          take: 3,
+          orderBy: { createdAt: 'desc' },
         },
       },
       orderBy: { timestamp: 'desc' },

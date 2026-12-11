@@ -109,3 +109,12 @@ export function emitAlertUpdated(alert: unknown): void {
     alert,
   });
 }
+
+export function emitTransactionCreated(transaction: unknown): void {
+  if (!ioInstance) return;
+  ioInstance.to(ALERTS_ROOM).emit('transaction:created', {
+    event: 'transaction:created',
+    timestamp: new Date().toISOString(),
+    transaction,
+  });
+}

@@ -34,6 +34,22 @@ export const resolveAlertSchema = {
   }),
 };
 
+export const assignAlertSchema = {
+  params: alertIdParamSchema.params,
+  body: z.object({
+    assignedToId: z.string().trim().min(1).nullable(),
+  }),
+};
+
+export const escalateAlertSchema = {
+  params: alertIdParamSchema.params,
+  body: z.object({
+    reason: z.string().trim().min(3, 'Escalation reason is required').max(1000),
+  }),
+};
+
 export type ListAlertsQuery = z.infer<typeof listAlertsSchema.query>;
 export type AlertHistoryQuery = z.infer<typeof alertHistorySchema.query>;
 export type ResolveAlertInput = z.infer<typeof resolveAlertSchema.body>;
+export type AssignAlertInput = z.infer<typeof assignAlertSchema.body>;
+export type EscalateAlertInput = z.infer<typeof escalateAlertSchema.body>;

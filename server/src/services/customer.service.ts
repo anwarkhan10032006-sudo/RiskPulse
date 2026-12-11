@@ -83,7 +83,7 @@ export async function createCustomer(
 export async function listCustomers(query: ListCustomersQuery) {
   const { search, riskLevel, kycStatus, isFlagged, page, limit } = query;
 
-  const where: Prisma.CustomerWhereInput = {};
+  const where: Prisma.CustomerWhereInput = { isSimulation: false };
   if (riskLevel) where.riskLevel = riskLevel;
   if (kycStatus) where.kycStatus = kycStatus;
   if (typeof isFlagged === 'boolean') where.isFlagged = isFlagged;

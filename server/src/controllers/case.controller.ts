@@ -2,10 +2,12 @@ import { NextFunction, Request, Response } from 'express';
 import * as caseService from '../services/case.service';
 import { ApiError } from '../utils/ApiError';
 import {
+  AddCaseAttachmentInput,
   AddCaseFeedbackInput,
   AddCaseNoteInput,
   CreateCaseInput,
   ListCasesQuery,
+  ReviewCaseInput,
   UpdateCaseInput,
 } from '../validators/case.validator';
 
@@ -142,6 +144,83 @@ export async function addCaseFeedback(
       message: 'Investigator feedback recorded successfully',
       data: { feedback },
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function listAssignees(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const assignees = await caseService.listCaseAssignees();
+    res.status(200).json({ success: true, data: { assignees } });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function addCaseAttachment(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) throw new ApiError(401, 'Authentication required');
+    const result = await caseService.addCaseAttachment(
+      String(req.params.id),
+      req.body as AddCaseAttachmentInput,
+      req.user.id,
+      getClientIp(req)
+    );
+    res.status(201).json({
+      success: true,
+      message: 'Evidence reference attached to case',
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function reviewCase(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) throw new ApiError(401, 'Authentication required');
+    const updated = await caseService.reviewCase(
+      String(req.params.id),
+      req.body as ReviewCaseInput,
+      req.user.id,
+      getClientIp(req)
+    );
+    res.status(200).json({
+      success: true,
+      message: 'Supervisor review recorded',
+      data: { case: updated },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function exportCaseReport(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.user) throw new ApiError(401, 'Authentication required');
+    const report = await caseService.buildCaseReport(
+      String(req.params.id),
+      req.user.id,
+      getClientIp(req)
+    );
+    res.status(200).json({ success: true, data: report });
   } catch (error) {
     next(error);
   }

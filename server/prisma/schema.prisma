@@ -70,29 +70,35 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  acknowledgedAlerts   FraudAlert[]           @relation("AcknowledgedBy")
-  resolvedAlerts       FraudAlert[]           @relation("ResolvedBy")
-  assignedCases        InvestigationCase[]    @relation("AssignedTo")
+  acknowledgedAlerts   FraudAlert[]                  @relation("AcknowledgedBy")
+  resolvedAlerts       FraudAlert[]                  @relation("ResolvedBy")
+  assignedAlerts       FraudAlert[]                  @relation("AlertAssignedTo")
+  assignedCases        InvestigationCase[]           @relation("AssignedTo")
+  reviewedCases        InvestigationCase[]           @relation("ReviewedBy")
+  caseStatusChanges    CaseStatusHistory[]
   investigationNotes   InvestigationNote[]
   investigatorFeedback InvestigatorFeedback[]
   auditLogs            AuditLog[]
+  networkHistories     NetworkInvestigationHistory[]
+  simulationRuns       SimulationRun[]
 
   @@index([role])
   @@index([isActive])
 }
 
 model Customer {
-  id         String    @id @default(cuid())
-  externalId String    @unique
-  fullName   String
-  email      String    @unique
-  phone      String
-  kycStatus  KycStatus @default(PENDING)
-  riskScore  Float     @default(0)
-  riskLevel  RiskLevel @default(LOW)
-  isFlagged  Boolean   @default(false)
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id           String    @id @default(cuid())
+  externalId   String    @unique
+  fullName     String
+  email        String    @unique
+  phone        String
+  kycStatus    KycStatus @default(PENDING)
+  riskScore    Float     @default(0)
+  riskLevel    RiskLevel @default(LOW)
+  isFlagged    Boolean   @default(false)
+  isSimulation Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   profile             CustomerProfile?
   beneficiaries       Beneficiary[]
@@ -102,13 +108,15 @@ model Customer {
   behaviourEvents     BehaviourEvent[]
   riskAssessments     RiskAssessment[]
   fraudAlerts         FraudAlert[]
-  sourceRelationships AccountRelationship[] @relation("SourceCustomer")
-  targetRelationships AccountRelationship[] @relation("TargetCustomer")
+  sourceRelationships AccountRelationship[]         @relation("SourceCustomer")
+  targetRelationships AccountRelationship[]         @relation("TargetCustomer")
   investigationCases  InvestigationCase[]
+  networkHistories    NetworkInvestigationHistory[]
 
   @@index([kycStatus])
   @@index([riskLevel])
   @@index([isFlagged])
+  @@index([isSimulation])
 }
 
 model CustomerProfile {
@@ -160,6 +168,7 @@ model Transaction {
   longitude     Float?
   riskScore     Float?
   riskLevel     RiskLevel?
+  isSimulation  Boolean           @default(false)
   timestamp     DateTime          @default(now())
 
   customer       Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -173,6 +182,7 @@ model Transaction {
   @@index([deviceId])
   @@index([status])
   @@index([riskLevel])
+  @@index([isSimulation])
   @@index([timestamp])
 }
 
@@ -256,16 +266,18 @@ model BehaviourEvent {
 }
 
 model RiskAssessment {
-  id                 String    @id @default(cuid())
-  customerId         String
-  transactionId      String?   @unique
-  riskScore          Float
-  riskLevel          RiskLevel
-  triggeredSignals   Json
-  explanations       Json
-  modelUsed          String    @default("RULE_ENGINE_V1")
-  supportingEventIds String[]
-  createdAt          DateTime  @default(now())
+  id                   String    @id @default(cuid())
+  customerId           String
+  transactionId        String?   @unique
+  riskScore            Float
+  riskLevel            RiskLevel
+  triggeredSignals     Json
+  explanations         Json
+  modelUsed            String    @default("RULE_ENGINE_V2")
+  modelVersion         String    @default("2.0.0")
+  evaluationDurationMs Int?
+  supportingEventIds   String[]
+  createdAt            DateTime  @default(now())
 
   customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
   transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
@@ -288,6 +300,14 @@ model FraudAlert {
   status           AlertStatus @default(OPEN)
   acknowledgedById String?
   resolvedById     String?
+  assignedToId     String?
+  escalatedAt      DateTime?
+  escalationReason String?
+  groupKey         String?
+  occurrenceCount  Int         @default(1)
+  convertedCaseId  String?
+  resolutionNote   String?
+  isSimulation     Boolean     @default(false)
   createdAt        DateTime    @default(now())
   updatedAt        DateTime    @updatedAt
 
@@ -296,6 +316,7 @@ model FraudAlert {
   transaction    Transaction?           @relation(fields: [transactionId], references: [id], onDelete: SetNull)
   acknowledgedBy User?                  @relation("AcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
   resolvedBy     User?                  @relation("ResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  assignedTo     User?                  @relation("AlertAssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
   feedback       InvestigatorFeedback[]
 
   @@index([customerId])
@@ -303,8 +324,11 @@ model FraudAlert {
   @@index([transactionId])
   @@index([status])
   @@index([riskLevel])
+  @@index([groupKey])
+  @@index([assignedToId])
   @@index([acknowledgedById])
   @@index([resolvedById])
+  @@index([isSimulation])
   @@index([createdAt])
 }
 
@@ -326,26 +350,57 @@ model AccountRelationship {
 }
 
 model InvestigationCase {
-  id           String     @id @default(cuid())
-  caseNumber   String     @unique
-  customerId   String
-  assignedToId String?
-  title        String
-  summary      String
-  status       CaseStatus @default(OPEN)
-  priority     RiskLevel
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id                  String     @id @default(cuid())
+  caseNumber          String     @unique
+  customerId          String
+  assignedToId        String?
+  title               String
+  summary             String
+  status              CaseStatus @default(OPEN)
+  priority            RiskLevel
+  dueAt               DateTime?
+  escalatedAt         DateTime?
+  escalationReason    String?
+  closureReason       String?
+  reviewedById        String?
+  reviewedAt          DateTime?
+  reviewStatus        String?
+  reviewNotes         String?
+  relatedCaseIds      String[]   @default([])
+  evidenceAttachments Json?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
 
-  customer   Customer               @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  assignedTo User?                  @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
-  notes      InvestigationNote[]
-  feedback   InvestigatorFeedback[]
+  customer      Customer               @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignedTo    User?                  @relation("AssignedTo", fields: [assignedToId], references: [id], onDelete: SetNull)
+  reviewedBy    User?                  @relation("ReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  notes         InvestigationNote[]
+  feedback      InvestigatorFeedback[]
+  statusHistory CaseStatusHistory[]
 
   @@index([customerId])
   @@index([assignedToId])
+  @@index([reviewedById])
   @@index([status])
   @@index([priority])
+  @@index([dueAt])
+}
+
+model CaseStatusHistory {
+  id         String      @id @default(cuid())
+  caseId     String
+  actorId    String?
+  fromStatus CaseStatus?
+  toStatus   CaseStatus
+  reason     String?
+  createdAt  DateTime    @default(now())
+
+  case  InvestigationCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  actor User?             @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([caseId])
+  @@index([actorId])
+  @@index([createdAt])
 }
 
 model InvestigationNote {
@@ -395,4 +450,82 @@ model AuditLog {
   @@index([userId])
   @@index([entityType, entityId])
   @@index([createdAt])
+}
+
+model NetworkInvestigationHistory {
+  id             String   @id @default(cuid())
+  rootCustomerId String
+  actorUserId    String?
+  title          String
+  summary        String
+  nodeCount      Int
+  edgeCount      Int
+  clusterCount   Int
+  hubCount       Int
+  suspicionScore Float
+  findings       Json
+  createdAt      DateTime @default(now())
+
+  rootCustomer Customer @relation(fields: [rootCustomerId], references: [id], onDelete: Cascade)
+  actorUser    User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([rootCustomerId])
+  @@index([actorUserId])
+  @@index([createdAt])
+}
+
+model RiskRuleConfig {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  name               String
+  category           String
+  description        String
+  weight             Int
+  threshold          Float
+  enabled            Boolean  @default(true)
+  version            String   @default("2.0.0")
+  hitCount           Int      @default(0)
+  falsePositiveCount Int      @default(0)
+  updatedAt          DateTime @updatedAt
+
+  @@index([category])
+  @@index([enabled])
+}
+
+model RiskEngineConfig {
+  id             String   @id @default("default")
+  modelUsed      String   @default("RULE_ENGINE_V2")
+  modelVersion   String   @default("2.0.0")
+  alertThreshold Int      @default(60)
+  flagThreshold  Int      @default(60)
+  blockThreshold Int      @default(85)
+  updatedAt      DateTime @updatedAt
+}
+
+model SimulationRun {
+  id                   String   @id @default(cuid())
+  scenarioCode         String
+  scenarioName         String
+  actorUserId          String?
+  simulationCustomerId String?
+  eventsInjected       Int
+  peakRiskScore        Float
+  alertsGenerated      Int
+  triggeredRules       Json
+  outcomeSummary       Json
+  createdAt            DateTime @default(now())
+
+  actorUser User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([scenarioCode])
+  @@index([actorUserId])
+  @@index([createdAt])
+}
+
+model RetentionPolicy {
+  id            String   @id @default(cuid())
+  category      String   @unique
+  retentionDays Int
+  description   String
+  updatedAt     DateTime @updatedAt
 }

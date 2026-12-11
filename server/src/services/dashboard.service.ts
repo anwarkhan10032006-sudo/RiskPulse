@@ -17,16 +17,18 @@ export async function getDashboardOverview() {
     openCases,
     avgRiskAgg,
   ] = await Promise.all([
-    prisma.customer.count(),
-    prisma.customer.count({ where: { isFlagged: true } }),
-    prisma.transaction.count(),
+    prisma.customer.count({ where: { isSimulation: false } }),
+    prisma.customer.count({ where: { isSimulation: false, isFlagged: true } }),
+    prisma.transaction.count({ where: { isSimulation: false } }),
     prisma.transaction.count({
       where: {
+        isSimulation: false,
         status: { in: [TransactionStatus.FLAGGED, TransactionStatus.BLOCKED] },
       },
     }),
     prisma.fraudAlert.count({
       where: {
+        isSimulation: false,
         status: {
           in: [
             AlertStatus.OPEN,
@@ -38,6 +40,7 @@ export async function getDashboardOverview() {
     }),
     prisma.fraudAlert.count({
       where: {
+        isSimulation: false,
         riskLevel: RiskLevel.CRITICAL,
         status: {
           in: [
@@ -56,6 +59,7 @@ export async function getDashboardOverview() {
       },
     }),
     prisma.customer.aggregate({
+      where: { isSimulation: false },
       _avg: { riskScore: true },
     }),
   ]);

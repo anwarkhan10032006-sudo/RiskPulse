@@ -67,7 +67,12 @@ export function CaseManagementView({
     actionLoading,
     actionMessage,
     clearActionMessage,
+    assignees,
     updateStatus,
+    updateCaseDetails,
+    attachEvidence,
+    submitReview,
+    downloadCaseReport,
     addNote,
   } = useCases({ initialInvestigationId, initialCustomerId });
 
@@ -257,9 +262,14 @@ export function CaseManagementView({
           <div className="lg:col-span-5">
             <CaseDetailPanel
               caseItem={selectedCase}
+              assignees={assignees}
               actionLoading={actionLoading}
               actionMessage={actionMessage}
               onUpdateStatus={updateStatus}
+              onUpdateDetails={updateCaseDetails}
+              onAttachEvidence={attachEvidence}
+              onSubmitReview={submitReview}
+              onDownloadReport={downloadCaseReport}
               onAddNote={addNote}
               onOpenTransaction={onOpenTransaction}
             />

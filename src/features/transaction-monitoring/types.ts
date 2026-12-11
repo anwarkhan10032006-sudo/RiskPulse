@@ -31,6 +31,10 @@ export interface MonitoredTransaction {
   /** Explainable risk indicators contributing to the score (never proof of fraud). */
   indicators: RiskIndicator[];
   explanationSummary: string;
+  baselineAverageAmount?: number;
+  recommendedAction?: string;
+  modelVersion?: string;
+  evaluationDurationMs?: number;
   linkedCaseId?: string;
   timestamp: string;
   isSynthetic?: boolean;

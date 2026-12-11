@@ -55,10 +55,20 @@ export function TransactionDetailSheet({
 
             <div className="grid grid-cols-2 gap-3 rounded-lg border border-rp-border bg-rp-card p-3.5 text-xs">
               <div>
-                <p className="text-rp-text-secondary">Amount</p>
+                <p className="text-rp-text-secondary">Amount & Baseline</p>
                 <p className="mt-0.5 text-base font-semibold text-rp-text">
                   {formatAmount(transaction.amount, transaction.currency)}
                 </p>
+                {transaction.baselineAverageAmount ? (
+                  <p className="mt-0.5 text-[11px] text-rp-text-secondary">
+                    Avg baseline:{" "}
+                    {formatAmount(
+                      transaction.baselineAverageAmount,
+                      transaction.currency,
+                    )}{" "}
+                    ({(transaction.amount / transaction.baselineAverageAmount).toFixed(1)}x)
+                  </p>
+                ) : null}
               </div>
               <div>
                 <p className="text-rp-text-secondary">Risk Indicator</p>
@@ -97,13 +107,31 @@ export function TransactionDetailSheet({
             </div>
 
             <div className="space-y-2 rounded-lg border border-rp-border bg-rp-card p-3.5">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-rp-text">
-                <ShieldAlert className="h-3.5 w-3.5 text-rp-primary" />
-                <span>Explainable Risk Summary</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-rp-text">
+                <div className="flex items-center gap-1.5">
+                  <ShieldAlert className="h-3.5 w-3.5 text-rp-primary" />
+                  <span>Explainable Risk Summary</span>
+                </div>
+                {transaction.modelVersion ? (
+                  <Badge variant="neutral">
+                    v{transaction.modelVersion}
+                    {transaction.evaluationDurationMs
+                      ? ` · ${transaction.evaluationDurationMs}ms`
+                      : ""}
+                  </Badge>
+                ) : null}
               </div>
               <p className="text-xs leading-relaxed text-rp-text-secondary">
                 {transaction.explanationSummary}
               </p>
+              {transaction.recommendedAction ? (
+                <div className="rounded border border-rp-primary/30 bg-rp-primary/10 px-2.5 py-2 text-[11px] text-rp-text">
+                  <span className="font-semibold text-rp-primary">
+                    Recommended Action:{" "}
+                  </span>
+                  {transaction.recommendedAction}
+                </div>
+              ) : null}
               <p className="text-[11px] text-rp-text-secondary/80">
                 Signals are decision-support indicators only and require investigator
                 verification before any account action.
@@ -112,7 +140,7 @@ export function TransactionDetailSheet({
 
             <div className="space-y-2.5">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-rp-text-secondary">
-                Contributing Evidence ({transaction.indicators.length})
+                Detected Signals & Rule Evidence ({transaction.indicators.length})
               </h3>
               {transaction.indicators.length === 0 ? (
                 <p className="text-xs text-rp-text-secondary">
@@ -123,26 +151,42 @@ export function TransactionDetailSheet({
                   {transaction.indicators.map((ind) => (
                     <div
                       key={ind.id}
-                      className="rounded-lg border border-rp-border bg-rp-card p-3 text-xs"
+                      className="space-y-1.5 rounded-lg border border-rp-border bg-rp-card p-3 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-rp-text">
-                          {ind.label}
+                          {ind.ruleTriggered ?? ind.label}
                         </span>
                         <div className="flex items-center gap-1.5">
                           <Badge variant="neutral" className="uppercase">
                             {ind.category}
                           </Badge>
                           {ind.weight !== undefined ? (
-                            <Badge variant="info">
-                              {Math.round(ind.weight * 100)}% weight
-                            </Badge>
+                            <Badge variant="info">+{Math.round(ind.weight)} pts</Badge>
                           ) : null}
                         </div>
                       </div>
-                      <p className="mt-1 text-rp-text-secondary">
-                        {ind.description}
-                      </p>
+                      <p className="text-rp-text-secondary">{ind.description}</p>
+                      {ind.evidence && Object.keys(ind.evidence).length > 0 ? (
+                        <div className="rounded bg-rp-sidebar/70 px-2.5 py-1.5 font-mono text-[11px] text-rp-text-secondary">
+                          {Object.entries(ind.evidence)
+                            .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
+                            .join(" | ")}
+                        </div>
+                      ) : null}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-rp-text-muted">
+                        <span>
+                          Signal: {ind.label}
+                        </span>
+                        {ind.timestamp ? (
+                          <span>{new Date(ind.timestamp).toLocaleString()}</span>
+                        ) : null}
+                      </div>
+                      {ind.recommendedAction ? (
+                        <p className="text-[11px] text-rp-warning">
+                          Next step: {ind.recommendedAction}
+                        </p>
+                      ) : null}
                     </div>
                   ))}
                 </div>

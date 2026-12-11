@@ -6,6 +6,8 @@ import { validate } from '../middleware/validate.middleware';
 import {
   alertHistorySchema,
   alertIdParamSchema,
+  assignAlertSchema,
+  escalateAlertSchema,
   listAlertsSchema,
   resolveAlertSchema,
 } from '../validators/alert.validator';
@@ -32,6 +34,24 @@ router.patch(
   authorize(Role.ADMIN, Role.INVESTIGATOR),
   validate(resolveAlertSchema),
   alertController.resolveAlert
+);
+router.patch(
+  '/:id/assign',
+  authorize(Role.ADMIN, Role.INVESTIGATOR),
+  validate(assignAlertSchema),
+  alertController.assignAlert
+);
+router.patch(
+  '/:id/escalate',
+  authorize(Role.ADMIN, Role.INVESTIGATOR, Role.ANALYST),
+  validate(escalateAlertSchema),
+  alertController.escalateAlert
+);
+router.post(
+  '/:id/convert-to-case',
+  authorize(Role.ADMIN, Role.INVESTIGATOR),
+  validate(alertIdParamSchema),
+  alertController.convertAlertToCase
 );
 
 export default router;

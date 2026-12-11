@@ -3,7 +3,12 @@
 import * as React from "react";
 import {
   addInvestigationCaseNote,
+  attachCaseEvidence,
+  exportCaseReport,
+  fetchCaseAssignees,
   fetchInvestigationCases,
+  submitSupervisorReview,
+  updateInvestigationCaseDetails,
   updateInvestigationCaseStatus,
 } from "../services/investigationApi";
 import type { CaseWorkflowStatus, InvestigationCase } from "../types";
@@ -35,6 +40,9 @@ export function useCases(options: UseCasesOptions = {}) {
   });
 
   const [cases, setCases] = React.useState<InvestigationCase[]>([]);
+  const [assignees, setAssignees] = React.useState<
+    Array<{ id: string; name: string; email: string; role: string }>
+  >([]);
   const [selectedCaseId, setSelectedCaseId] = React.useState<string | null>(
     initialInvestigationId || null,
   );
@@ -51,6 +59,12 @@ export function useCases(options: UseCasesOptions = {}) {
 
   React.useEffect(() => {
     let active = true;
+
+    void fetchCaseAssignees()
+      .then((list) => {
+        if (active) setAssignees(list);
+      })
+      .catch(() => {});
 
     void fetchInvestigationCases()
       .then((result) => {
@@ -128,15 +142,23 @@ export function useCases(options: UseCasesOptions = {}) {
   }, []);
 
   const updateStatus = React.useCallback(
-    async (caseId: string, status: CaseWorkflowStatus) => {
+    async (caseId: string, status: CaseWorkflowStatus, reason?: string) => {
       setActionLoading(true);
       setActionMessage(null);
       try {
-        const res = await updateInvestigationCaseStatus(caseId, status);
+        const res = await updateInvestigationCaseStatus(caseId, status, reason);
         setCases((prev) =>
           prev.map((c) =>
             c.caseId === caseId
-              ? { ...c, status, updatedAt: new Date().toISOString() }
+              ? {
+                  ...c,
+                  status,
+                  escalationReason:
+                    status === "escalated" ? reason ?? c.escalationReason : c.escalationReason,
+                  closureReason:
+                    status.startsWith("closed_") ? reason ?? c.closureReason : c.closureReason,
+                  updatedAt: new Date().toISOString(),
+                }
               : c,
           ),
         );
@@ -146,6 +168,7 @@ export function useCases(options: UseCasesOptions = {}) {
             ? `Status updated to "${status.replace("_", " ")}" in local synthetic demo mode (not persisted to backend).`
             : `Case ${caseId} status updated to "${status.replace("_", " ")}".`,
         });
+        setRefreshTick((t) => t + 1);
       } catch (err) {
         setActionMessage({
           type: "error",
@@ -160,6 +183,116 @@ export function useCases(options: UseCasesOptions = {}) {
     },
     [],
   );
+
+  const updateCaseDetails = React.useCallback(
+    async (
+      caseId: string,
+      patch: Parameters<typeof updateInvestigationCaseDetails>[1],
+    ) => {
+      setActionLoading(true);
+      setActionMessage(null);
+      try {
+        await updateInvestigationCaseDetails(caseId, patch);
+        setActionMessage({
+          type: "success",
+          text: `Case ${caseId} workflow details saved.`,
+        });
+        setRefreshTick((t) => t + 1);
+      } catch (err) {
+        setActionMessage({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Failed to update case details.",
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [],
+  );
+
+  const attachEvidence = React.useCallback(
+    async (
+      caseId: string,
+      payload: Parameters<typeof attachCaseEvidence>[1],
+    ) => {
+      setActionLoading(true);
+      setActionMessage(null);
+      try {
+        await attachCaseEvidence(caseId, payload);
+        setActionMessage({
+          type: "success",
+          text: `Evidence "${payload.title}" attached to ${caseId}.`,
+        });
+        setRefreshTick((t) => t + 1);
+      } catch (err) {
+        setActionMessage({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Failed to attach evidence.",
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [],
+  );
+
+  const submitReview = React.useCallback(
+    async (
+      caseId: string,
+      payload: Parameters<typeof submitSupervisorReview>[1],
+    ) => {
+      setActionLoading(true);
+      setActionMessage(null);
+      try {
+        await submitSupervisorReview(caseId, payload);
+        setActionMessage({
+          type: "success",
+          text: `Supervisor review (${payload.reviewStatus}) saved.`,
+        });
+        setRefreshTick((t) => t + 1);
+      } catch (err) {
+        setActionMessage({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Failed to submit supervisor review.",
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [],
+  );
+
+  const downloadCaseReport = React.useCallback(async (caseId: string) => {
+    setActionLoading(true);
+    setActionMessage(null);
+    try {
+      const report = await exportCaseReport(caseId);
+      const blob = new Blob([report.content], { type: report.mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = report.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setActionMessage({
+        type: "success",
+        text: `Downloaded ${report.filename}.`,
+      });
+    } catch (err) {
+      setActionMessage({
+        type: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to generate case report.",
+      });
+    } finally {
+      setActionLoading(false);
+    }
+  }, []);
 
   const addNote = React.useCallback(
     async (caseId: string, content: string, author: string) => {
@@ -217,7 +350,12 @@ export function useCases(options: UseCasesOptions = {}) {
     actionLoading,
     actionMessage,
     clearActionMessage: () => setActionMessage(null),
+    assignees,
     updateStatus,
+    updateCaseDetails,
+    attachEvidence,
+    submitReview,
+    downloadCaseReport,
     addNote,
   };
 }
