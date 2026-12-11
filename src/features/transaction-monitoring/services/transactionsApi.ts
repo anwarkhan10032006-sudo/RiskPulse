@@ -45,6 +45,11 @@ interface BackendTransactionDto {
     id: string;
     externalId: string;
     fullName: string;
+    profile?: {
+      averageTransactionAmount: number;
+      expectedMonthlyVolume: number;
+      preferredCurrency: string;
+    } | null;
   };
   beneficiary?: {
     name: string;
@@ -53,11 +58,17 @@ interface BackendTransactionDto {
   riskAssessment?: {
     riskScore: number;
     riskLevel: string;
+    modelVersion?: string | null;
+    evaluationDurationMs?: number | null;
     triggeredSignals?: Array<{
       code: string;
+      ruleTriggered?: string;
       category: string;
       points?: number;
       description: string;
+      recommendedAction?: string;
+      timestamp?: string;
+      evidence?: Record<string, unknown>;
     }>;
     explanations?: string[];
   } | null;
@@ -118,6 +129,10 @@ function mapBackendTransaction(dto: BackendTransactionDto): MonitoredTransaction
         severity: riskLevel,
         description: sig.description,
         weight: sig.points,
+        ruleTriggered: sig.ruleTriggered ?? `Rule: ${sig.code.replace(/_/g, " ")}`,
+        recommendedAction: sig.recommendedAction,
+        timestamp: sig.timestamp ?? dto.timestamp,
+        evidence: sig.evidence,
       }))
     : [];
 
@@ -147,6 +162,16 @@ function mapBackendTransaction(dto: BackendTransactionDto): MonitoredTransaction
     riskLevel,
     indicators,
     explanationSummary,
+    baselineAverageAmount:
+      dto.customer?.profile?.averageTransactionAmount || undefined,
+    recommendedAction:
+      indicators.find((i) => i.recommendedAction)?.recommendedAction ??
+      (riskScore >= 60
+        ? "Hold for investigator review and correlate against customer telemetry & linked network entities."
+        : "No manual intervention required unless external alerts arise."),
+    modelVersion: dto.riskAssessment?.modelVersion ?? undefined,
+    evaluationDurationMs:
+      dto.riskAssessment?.evaluationDurationMs ?? undefined,
     timestamp: dto.timestamp,
     isSynthetic: false,
   };

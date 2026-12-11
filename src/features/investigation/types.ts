@@ -27,8 +27,44 @@ export interface CaseAuditEntry {
   details?: string;
 }
 
+export interface CaseStatusHistoryEntry {
+  id: string;
+  fromStatus?: string | null;
+  toStatus: string;
+  reason?: string | null;
+  createdAt: string;
+  actor?: { id: string; name: string; role: string } | null;
+}
+
+export interface CaseEvidenceAttachment {
+  id: string;
+  title: string;
+  entityType: "TRANSACTION" | "DEVICE" | "ALERT" | "NETWORK" | "DOCUMENT" | "NOTE";
+  entityId: string;
+  notes?: string | null;
+  addedAt: string;
+}
+
 export interface InvestigationCase extends Omit<InvestigationActivityItem, "status"> {
   status: CaseWorkflowStatus;
+  assignedToId?: string | null;
+  dueAt?: string | null;
+  escalatedAt?: string | null;
+  escalationReason?: string | null;
+  closureReason?: string | null;
+  reviewStatus?: string | null;
+  reviewNotes?: string | null;
+  reviewedAt?: string | null;
+  reviewedByName?: string | null;
+  relatedCases?: Array<{
+    id: string;
+    caseNumber: string;
+    title: string;
+    status: string;
+    priority: string;
+  }>;
+  evidenceAttachments?: CaseEvidenceAttachment[];
+  statusHistory?: CaseStatusHistoryEntry[];
   summary: string;
   linkedAccountIds: string[];
   linkedTransactionIds: string[];
@@ -65,17 +101,25 @@ export interface CrossAccountLink {
 
 export type NetworkEntityType =
   | "account"
+  | "customer"
   | "device"
   | "ip"
   | "beneficiary"
+  | "transaction"
   | "merchant";
 
 export interface FraudNetworkNode {
   id: string;
   label: string;
+  sublabel?: string;
   entityType: NetworkEntityType;
   riskLevel: RiskLevel;
   riskScore: number;
+  customerId?: string;
+  externalId?: string;
+  isRoot?: boolean;
+  isHub?: boolean;
+  degree?: number;
   metadata?: Record<string, string | number>;
 }
 
@@ -84,20 +128,145 @@ export interface FraudNetworkEdge {
   source: string;
   target: string;
   relationship: string;
+  sharedAttribute?: string;
   weight: number;
   flagged: boolean;
+  detectedAt?: string;
+  origin?: "STORED" | "DYNAMIC";
+}
+
+export interface FraudNetworkClusterSummary {
+  clusterId: string;
+  label: string;
+  memberCustomerIds: string[];
+  memberCount: number;
+  sharedAttributes: string[];
+  independentSignalTypes: string[];
+  combinedRiskScore: number;
+  riskLevel: RiskLevel;
+  explanation: string;
+}
+
+export interface FraudNetworkHubSummary {
+  hubId: string;
+  entityType: string;
+  label: string;
+  connectedCustomerCount: number;
+  connectedCustomerIds: string[];
+  riskScore: number;
+  reasons: string[];
+}
+
+export interface FraudNetworkNodeDetail {
+  nodeId: string;
+  entityType: string;
+  title: string;
+  subtitle: string;
+  score: number;
+  firstSeen?: string;
+  lastSeen?: string;
+  devices: Array<{
+    id: string;
+    fingerprintHash: string;
+    deviceName: string | null;
+    os: string | null;
+    browser: string | null;
+    isTrusted: boolean;
+    firstSeenAt: string;
+    lastSeenAt: string;
+  }>;
+  identities: Array<{
+    id: string;
+    externalId: string;
+    fullName: string;
+    email: string;
+    riskScore: number;
+    riskLevel: string;
+  }>;
+  ipAddresses: Array<{ ip: string; occurrences: number; countries: string[] }>;
+  geoPoints: Array<{ location: string; country: string; timestamp: string }>;
+  events: Array<{
+    id: string;
+    timestamp: string;
+    title: string;
+    category: string;
+    score: number;
+    transactionId?: string;
+  }>;
+}
+
+export interface NetworkInvestigationSnapshot {
+  id: string;
+  rootCustomerId: string;
+  title: string;
+  summary: string;
+  nodeCount: number;
+  edgeCount: number;
+  clusterCount: number;
+  hubCount: number;
+  suspicionScore: number;
+  createdAt: string;
+  actorUser?: { id: string; name: string; email: string; role: string } | null;
 }
 
 export interface FraudNetworkGraph {
+  rootCustomerId?: string;
+  depth?: number;
   nodes: FraudNetworkNode[];
   edges: FraudNetworkEdge[];
+  entityNodes?: FraudNetworkNode[];
+  entityEdges?: FraudNetworkEdge[];
+  clusters?: FraudNetworkClusterSummary[];
+  hubs?: FraudNetworkHubSummary[];
+  nodeDetails?: Record<string, FraudNetworkNodeDetail>;
+  networkRisk?: {
+    suspicionScore: number;
+    riskLevel: RiskLevel;
+    independentSignalsCount: number;
+    summary: string;
+  };
+  disclaimer?: string;
   isSynthetic?: boolean;
+}
+
+export interface MuleFlowLink {
+  id: string;
+  sourceId: string;
+  sourceLabel: string;
+  targetId: string;
+  targetLabel: string;
+  targetType: "customer" | "beneficiary";
+  amount: number;
+  currency: string;
+  channel: string;
+  timestamp: string;
+  riskScore: number;
+}
+
+export interface MuleChainSummary {
+  chainId: string;
+  patternType: string;
+  hops: string[];
+  hopLabels: string[];
+  totalAmount: number;
+  currency: string;
+  spanMinutes: number;
+  description: string;
 }
 
 export interface MuleClusterIndicator {
   clusterId: string;
   label: string;
+  primaryCustomerId?: string;
   accountIds: string[];
+  customerNames?: Array<{ id: string; externalId: string; fullName: string }>;
+  intermediaryAccounts?: Array<{
+    accountNumber: string;
+    name: string;
+    bankCode: string;
+    senderCount: number;
+    totalVolume: number;
+  }>;
   fanInCount: number;
   fanOutCount: number;
   passThroughRatio: number;
@@ -105,6 +274,8 @@ export interface MuleClusterIndicator {
   riskScore: number;
   riskLevel: RiskLevel;
   indicators: RiskIndicator[];
+  chains?: MuleChainSummary[];
+  flows?: MuleFlowLink[];
   isSynthetic?: boolean;
 }
 
@@ -167,8 +338,10 @@ export interface CopilotMessage {
   facts?: string[];
   inferences?: string[];
   recommendations?: string[];
+  missingEvidence?: string[];
+  engineLabel?: string;
   citedIds?: string[];
-  mode?: "llm_proxy" | "local_evidence_synthesis";
+  mode?: "llm_proxy" | "local_evidence_synthesis" | "DETERMINISTIC_GROUNDED_ASSISTANT";
   timestamp: string;
   /** Copilot outputs are strictly advisory and require investigator verification. */
   isAdvisory: true;

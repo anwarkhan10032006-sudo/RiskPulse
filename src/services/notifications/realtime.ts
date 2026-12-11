@@ -35,16 +35,36 @@ export function getRealtimeAlertStatus(): RealtimeStatusInfo {
   };
 }
 
+export interface LiveTransactionStreamItem {
+  id: string;
+  customerId: string;
+  amount: number;
+  currency: string;
+  channel: string;
+  status: string;
+  riskScore: number | null;
+  riskLevel: string | null;
+  timestamp: string;
+  customer?: { id: string; externalId: string; fullName: string };
+}
+
 interface SocketAlertEnvelope {
   event: "alert:created" | "alert:updated";
   timestamp: string;
   alert: Parameters<typeof mapBackendAlertToItem>[0];
 }
 
+interface SocketTransactionEnvelope {
+  event: "transaction:created";
+  timestamp: string;
+  transaction: LiveTransactionStreamItem;
+}
+
 export function connectAlertSocket(handlers: {
   onStatusChange: (status: RealtimeStatusInfo) => void;
   onAlertCreated: (alert: AlertItem) => void;
   onAlertUpdated: (alert: AlertItem) => void;
+  onTransactionCreated?: (tx: LiveTransactionStreamItem) => void;
 }): () => void {
   const token = getAuthToken();
   if (!env.wsUrl || !token) {
@@ -75,6 +95,12 @@ export function connectAlertSocket(handlers: {
   socket.on("alert:updated", (payload: SocketAlertEnvelope) => {
     if (payload?.alert) {
       handlers.onAlertUpdated(mapBackendAlertToItem(payload.alert));
+    }
+  });
+
+  socket.on("transaction:created", (payload: SocketTransactionEnvelope) => {
+    if (payload?.transaction && handlers.onTransactionCreated) {
+      handlers.onTransactionCreated(payload.transaction);
     }
   });
 

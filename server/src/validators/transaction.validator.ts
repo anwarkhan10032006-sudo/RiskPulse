@@ -15,6 +15,7 @@ export const createTransactionSchema = {
     latitude: z.coerce.number().min(-90).max(90).optional(),
     longitude: z.coerce.number().min(-180).max(180).optional(),
     timestamp: z.coerce.date().optional(),
+    isSimulation: z.coerce.boolean().optional(),
   }),
 };
 
@@ -25,6 +26,7 @@ export const listTransactionsSchema = {
     customerId: z.string().trim().min(1).optional(),
     minAmount: z.coerce.number().min(0).optional(),
     maxAmount: z.coerce.number().min(0).optional(),
+    includeSimulation: z.coerce.boolean().optional(),
     page: z.coerce.number().int().min(1).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
   }),

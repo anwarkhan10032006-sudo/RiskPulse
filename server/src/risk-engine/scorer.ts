@@ -8,7 +8,8 @@ import {
 } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { analyzeCustomerBehaviour } from '../services/behaviour.service';
-import { emitAlertCreated } from '../sockets/alert.socket';
+import { emitAlertCreated, emitAlertUpdated } from '../sockets/alert.socket';
+import { ensureRiskEngineInitialized } from '../services/riskEngine.service';
 import { ApiError } from '../utils/ApiError';
 import { detectStatisticalAnomalies } from './anomaly.detector';
 import {
@@ -17,6 +18,10 @@ import {
   evaluateDeviceSignal,
   evaluateIpSignal,
   evaluateLocationSignal,
+  evaluateRapidMovementAndBeneficiarySignals,
+  evaluateSequenceAndCorrelationSignals,
+  evaluateSplittingPatternSignal,
+  evaluateTimeOfDaySignal,
   evaluateVelocitySignal,
   RiskEvaluationContext,
   RiskSignalResult,
@@ -25,6 +30,7 @@ import {
   capRiskScore,
   classifyRiskLevel,
   MODEL_USED,
+  MODEL_VERSION,
   RISK_THRESHOLDS,
 } from './weights.config';
 
@@ -39,21 +45,26 @@ export interface RiskEvaluationOutcome {
 export async function evaluateTransactionRisk(
   transactionId: string
 ): Promise<RiskEvaluationOutcome> {
-  const transaction = await prisma.transaction.findUnique({
-    where: { id: transactionId },
-    include: {
-      customer: {
-        include: { profile: true },
-      },
-      device: {
-        include: {
-          signatures: {
-            where: { isActive: true },
+  const evalStartMs = Date.now();
+  const [engineState, transaction] = await Promise.all([
+    ensureRiskEngineInitialized().catch(() => null),
+    prisma.transaction.findUnique({
+      where: { id: transactionId },
+      include: {
+        customer: {
+          include: { profile: true },
+        },
+        beneficiary: true,
+        device: {
+          include: {
+            signatures: {
+              where: { isActive: true },
+            },
           },
         },
       },
-    },
-  });
+    }),
+  ]);
 
   if (!transaction) {
     throw new ApiError(404, 'Transaction not found for risk evaluation');
@@ -64,11 +75,14 @@ export async function evaluateTransactionRisk(
     recentSessions,
     behaviourAnalysis,
     behaviourDurationEvents,
+    sharedIpCustomersRaw,
+    sharedDeviceCustomersRaw,
+    sharedBeneficiaryCustomersRaw,
   ] = await Promise.all([
     prisma.transaction.findMany({
       where: { customerId: transaction.customerId },
       orderBy: { timestamp: 'desc' },
-      take: 50,
+      take: 60,
     }),
     prisma.customerSession.findMany({
       where: { customerId: transaction.customerId },
@@ -85,6 +99,48 @@ export async function evaluateTransactionRisk(
       orderBy: { timestamp: 'desc' },
       take: 100,
     }),
+    transaction.ipAddress
+      ? prisma.transaction.findMany({
+          where: {
+            ipAddress: transaction.ipAddress,
+            customerId: { not: transaction.customerId },
+          },
+          select: {
+            customer: {
+              select: { id: true, externalId: true, fullName: true, riskLevel: true },
+            },
+          },
+          take: 10,
+        })
+      : Promise.resolve([]),
+    transaction.deviceId
+      ? prisma.device.findMany({
+          where: {
+            id: transaction.deviceId,
+            customerId: { not: transaction.customerId },
+          },
+          select: {
+            customer: {
+              select: { id: true, externalId: true, fullName: true, riskLevel: true },
+            },
+          },
+          take: 10,
+        })
+      : Promise.resolve([]),
+    transaction.beneficiary
+      ? prisma.beneficiary.findMany({
+          where: {
+            accountNumber: transaction.beneficiary.accountNumber,
+            customerId: { not: transaction.customerId },
+          },
+          select: {
+            customer: {
+              select: { id: true, externalId: true, fullName: true, riskLevel: true },
+            },
+          },
+          take: 10,
+        })
+      : Promise.resolve([]),
   ]);
 
   const ctx: RiskEvaluationContext = {
@@ -94,6 +150,11 @@ export async function evaluateTransactionRisk(
     recentTransactions,
     recentSessions,
     behaviourAnalysis,
+    crossAccountMatches: {
+      sharedIpCustomers: sharedIpCustomersRaw.map((r) => r.customer),
+      sharedDeviceCustomers: sharedDeviceCustomersRaw.map((r) => r.customer),
+      sharedBeneficiaryCustomers: sharedBeneficiaryCustomersRaw.map((r) => r.customer),
+    },
   };
 
   // Run isolated statistical anomaly detector
@@ -142,22 +203,62 @@ export async function evaluateTransactionRisk(
     evaluateDeviceSignal(ctx),
     evaluateIpSignal(ctx),
     evaluateLocationSignal(ctx),
+    evaluateSplittingPatternSignal(ctx),
+    ...evaluateRapidMovementAndBeneficiarySignals(ctx),
+    evaluateTimeOfDaySignal(ctx),
+    ...evaluateSequenceAndCorrelationSignals(ctx),
     ...evaluateContextualSignals(ctx),
     statisticalSignal,
   ];
 
-  const triggeredSignals = candidateSignals.filter(
-    (s): s is RiskSignalResult => s !== null && s.points > 0
+  const ruleMap = new Map(
+    (engineState?.rules ?? []).map((r) => [r.code, r])
   );
+  const activeAlertThreshold =
+    engineState?.config.alertThreshold ?? RISK_THRESHOLDS.ALERT_SCORE_THRESHOLD;
+  const activeFlagThreshold =
+    engineState?.config.flagThreshold ?? RISK_THRESHOLDS.FLAG_SCORE_THRESHOLD;
+  const activeBlockThreshold =
+    engineState?.config.blockThreshold ?? RISK_THRESHOLDS.BLOCK_SCORE_THRESHOLD;
+  const activeModelUsed = engineState?.config.modelUsed ?? MODEL_USED;
+  const activeModelVersion = engineState?.config.modelVersion ?? MODEL_VERSION;
+
+  const txIso = transaction.timestamp.toISOString();
+  const triggeredSignals = candidateSignals
+    .filter((s): s is RiskSignalResult => {
+      if (!s || s.points <= 0) return false;
+      const ruleCfg = ruleMap.get(s.code);
+      if (ruleCfg && !ruleCfg.enabled) return false;
+      return true;
+    })
+    .map((s) => {
+      const ruleCfg = ruleMap.get(s.code);
+      const scaledPoints =
+        ruleCfg && s.maxPoints > 0
+          ? Math.max(1, Math.round((s.points / s.maxPoints) * ruleCfg.weight))
+          : s.points;
+      return {
+        ...s,
+        points: scaledPoints,
+        ruleTriggered: ruleCfg?.name ?? s.ruleTriggered ?? `Rule: ${s.code.replace(/_/g, ' ')}`,
+        timestamp: s.timestamp ?? txIso,
+        recommendedAction:
+          s.recommendedAction ??
+          (scaledPoints >= 15
+            ? 'Review supporting evidence, verify customer intent, and inspect linked accounts.'
+            : 'Monitor customer session and correlate against adjacent activity.'),
+      };
+    });
 
   const rawScore = triggeredSignals.reduce((sum, s) => sum + s.points, 0);
   const riskScore = capRiskScore(rawScore);
   const riskLevel = classifyRiskLevel(riskScore);
+  const evaluationDurationMs = Math.max(1, Date.now() - evalStartMs);
 
   const explanations =
     triggeredSignals.length > 0
       ? [
-          `Risk score ${riskScore}/100 (${riskLevel}) is a probabilistic risk indicator based on ${triggeredSignals.length} triggered signal(s), not standalone proof of fraud.`,
+          `Risk score ${riskScore}/100 (${riskLevel}) is a probabilistic risk indicator based on ${triggeredSignals.length} triggered signal(s) under ${activeModelUsed} v${activeModelVersion}, not standalone proof of fraud.`,
           ...triggeredSignals.map(
             (s) => `[+${s.points} pts | ${s.category}] ${s.description}`
           ),
@@ -167,13 +268,13 @@ export async function evaluateTransactionRisk(
         ];
 
   const recommendedTransactionStatus: TransactionStatus =
-    riskScore >= RISK_THRESHOLDS.BLOCK_SCORE_THRESHOLD
+    riskScore >= activeBlockThreshold
       ? TransactionStatus.BLOCKED
-      : riskScore >= RISK_THRESHOLDS.FLAG_SCORE_THRESHOLD
+      : riskScore >= activeFlagThreshold
         ? TransactionStatus.FLAGGED
         : TransactionStatus.COMPLETED;
 
-  const { riskAssessment, alert } = await prisma.$transaction(async (tx) => {
+  const { riskAssessment, alert, wasDeduplicated } = await prisma.$transaction(async (tx) => {
     const assessment = await tx.riskAssessment.create({
       data: {
         customerId: transaction.customerId,
@@ -182,48 +283,98 @@ export async function evaluateTransactionRisk(
         riskLevel,
         triggeredSignals: triggeredSignals as unknown as Prisma.InputJsonValue,
         explanations: explanations as unknown as Prisma.InputJsonValue,
-        modelUsed: MODEL_USED,
+        modelUsed: activeModelUsed,
+        modelVersion: activeModelVersion,
+        evaluationDurationMs,
         supportingEventIds: behaviourAnalysis.supportingEventIds,
       },
     });
+
+    for (const sig of triggeredSignals) {
+      if (ruleMap.has(sig.code)) {
+        await tx.riskRuleConfig.update({
+          where: { code: sig.code },
+          data: { hitCount: { increment: 1 } },
+        });
+      }
+    }
 
     await tx.customer.update({
       where: { id: transaction.customerId },
       data: {
         riskScore,
         riskLevel,
-        ...(riskScore >= RISK_THRESHOLDS.FLAG_SCORE_THRESHOLD
+        ...(riskScore >= activeFlagThreshold
           ? { isFlagged: true }
           : {}),
       },
     });
 
     let createdAlert: FraudAlert | null = null;
-    if (riskScore >= RISK_THRESHOLDS.ALERT_SCORE_THRESHOLD) {
+    let updatedExistingAlert = false;
+    if (riskScore >= activeAlertThreshold) {
+      const topSignalCode = triggeredSignals[0]?.code ?? 'MULTI_SIGNAL';
+      const groupKey = `${transaction.customerId}:${riskLevel}:${topSignalCode}`;
       const topSignalSummary = triggeredSignals
         .slice(0, 3)
         .map((s) => s.code)
         .join(', ');
 
-      createdAlert = await tx.fraudAlert.create({
-        data: {
-          customerId: transaction.customerId,
-          riskAssessmentId: assessment.id,
-          transactionId: transaction.id,
-          title: `${riskLevel} Risk Transaction Indicator (${riskScore}/100)`,
-          description: `Elevated risk indicator triggered for ${transaction.currency} ${transaction.amount} ${transaction.channel} transaction. Signals: ${topSignalSummary}. Review required to confirm whether activity is legitimate.`,
-          riskScore,
-          riskLevel,
-          status: AlertStatus.OPEN,
+      const tenMinutesAgo = new Date(Date.now() - 10 * 60_000);
+      const existingGroup = await tx.fraudAlert.findFirst({
+        where: {
+          groupKey,
+          isSimulation: transaction.isSimulation,
+          status: { in: [AlertStatus.OPEN, AlertStatus.ACKNOWLEDGED] },
+          createdAt: { gte: tenMinutesAgo },
         },
+        orderBy: { createdAt: 'desc' },
       });
+
+      if (existingGroup) {
+        createdAlert = await tx.fraudAlert.update({
+          where: { id: existingGroup.id },
+          data: {
+            occurrenceCount: { increment: 1 },
+            riskScore: Math.max(existingGroup.riskScore, riskScore),
+            transactionId: transaction.id,
+            riskAssessmentId: assessment.id,
+            description: `Grouped indicator (${existingGroup.occurrenceCount + 1} occurrences in 10m) — latest ${transaction.currency} ${transaction.amount} ${transaction.channel}. Signals: ${topSignalSummary}.`,
+          },
+        });
+        updatedExistingAlert = true;
+      } else {
+        createdAlert = await tx.fraudAlert.create({
+          data: {
+            customerId: transaction.customerId,
+            riskAssessmentId: assessment.id,
+            transactionId: transaction.id,
+            title: `${riskLevel} Risk Transaction Indicator (${riskScore}/100)`,
+            description: `Elevated risk indicator triggered for ${transaction.currency} ${transaction.amount} ${transaction.channel} transaction. Signals: ${topSignalSummary}. Review required to confirm whether activity is legitimate.`,
+            riskScore,
+            riskLevel,
+            status: AlertStatus.OPEN,
+            groupKey,
+            occurrenceCount: 1,
+            isSimulation: transaction.isSimulation,
+          },
+        });
+      }
     }
 
-    return { riskAssessment: assessment, alert: createdAlert };
+    return {
+      riskAssessment: assessment,
+      alert: createdAlert,
+      wasDeduplicated: updatedExistingAlert,
+    };
   });
 
-  if (alert) {
-    emitAlertCreated(alert);
+  if (alert && !transaction.isSimulation) {
+    if (wasDeduplicated) {
+      emitAlertUpdated(alert);
+    } else {
+      emitAlertCreated(alert);
+    }
   }
 
   return {

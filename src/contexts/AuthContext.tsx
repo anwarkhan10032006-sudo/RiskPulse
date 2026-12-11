@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { env } from "@/config/env";
 import {
   clearAuthToken,
   getAuthToken,
@@ -63,9 +64,14 @@ const AuthContext = React.createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = React.useState<AuthUser>(DEFAULT_USER);
-  const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(true);
-  const [isDemoSession, setIsDemoSession] = React.useState<boolean>(true);
+  const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(() =>
+    env.enableDemoData,
+  );
+  const [isDemoSession, setIsDemoSession] = React.useState<boolean>(() =>
+    env.enableDemoData,
+  );
   const [notificationPrefs, setNotificationPrefs] =
     React.useState<UserNotificationPreferences>(DEFAULT_NOTIFICATION_PREFS);
   const [appPrefs, setAppPrefs] =
@@ -113,6 +119,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       void Promise.resolve().then(() => {
         if (!active) return;
+        if (!env.enableDemoData) {
+          setIsAuthenticated(false);
+          setIsDemoSession(false);
+          const isAuthRoute =
+            pathname === "/login" ||
+            pathname === "/register" ||
+            pathname === "/forgot-password";
+          if (!isAuthRoute) {
+            router.replace("/login");
+          }
+          return;
+        }
         try {
           const saved = window.sessionStorage.getItem(DEMO_USER_STORAGE_KEY);
           if (saved) {
@@ -140,12 +158,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [persistUiState]);
+  }, [persistUiState, pathname, router]);
 
   React.useEffect(() => {
     registerUnauthorizedHandler(() => {
       clearAuthToken();
       setIsAuthenticated(false);
+      setIsDemoSession(env.enableDemoData);
       router.push("/login");
     });
     return () => registerUnauthorizedHandler(null);
@@ -200,7 +219,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = React.useCallback(async () => {
     await logoutUser();
     setIsAuthenticated(false);
-    setIsDemoSession(true);
+    setIsDemoSession(env.enableDemoData);
     try {
       window.sessionStorage.removeItem(DEMO_USER_STORAGE_KEY);
     } catch {

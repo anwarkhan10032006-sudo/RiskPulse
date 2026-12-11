@@ -15,7 +15,12 @@ export interface NavigationItem {
     | "network"
     | "settings"
     | "user-circle"
-    | "shield-alert";
+    | "shield-alert"
+    | "git-fork"
+    | "bot"
+    | "play"
+    | "scale"
+    | "activity";
   section: "core" | "modules" | "account";
   owner: NavOwner;
   allowedRoles: UserRole[];

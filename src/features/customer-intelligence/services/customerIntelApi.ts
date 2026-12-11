@@ -253,7 +253,10 @@ export async function createCustomerRemote(
   record: OnboardingRecord,
 ): Promise<{ customerId: string; isSynthetic: boolean }> {
   if (!canUseLiveBackend()) {
-    return { customerId: record.customerId, isSynthetic: true };
+    if (env.enableDemoData) {
+      return { customerId: record.customerId, isSynthetic: true };
+    }
+    throw new Error("Authentication required to create customer records on backend.");
   }
 
   try {
@@ -280,7 +283,10 @@ export async function updateCustomerRemote(
   updated: OnboardingRecord,
 ): Promise<{ isSynthetic: boolean }> {
   if (!canUseLiveBackend()) {
-    return { isSynthetic: true };
+    if (env.enableDemoData) {
+      return { isSynthetic: true };
+    }
+    throw new Error("Authentication required to update customer records on backend.");
   }
 
   try {
@@ -306,7 +312,10 @@ export async function updateCustomerRemote(
 export async function fetchCustomerDevicesRemote(
   customerId: string,
 ): Promise<{ devices: DeviceRecord[]; isSynthetic: boolean } | null> {
-  if (!canUseLiveBackend()) return null;
+  if (!canUseLiveBackend()) {
+    if (env.enableDemoData) return null;
+    throw new Error("Authentication required to load customer devices from backend.");
+  }
 
   try {
     const res = await apiClient.get<{ devices: BackendDeviceDto[] }>(
@@ -331,7 +340,10 @@ export async function registerCustomerDeviceRemote(params: {
   isTrusted: boolean;
   publicKeyPem?: string;
 }): Promise<{ device: DeviceRecord; isSynthetic: boolean } | null> {
-  if (!canUseLiveBackend()) return null;
+  if (!canUseLiveBackend()) {
+    if (env.enableDemoData) return null;
+    throw new Error("Authentication required to register devices on backend.");
+  }
 
   try {
     const res = await apiClient.post<{ device: BackendDeviceDto }>(
@@ -365,7 +377,10 @@ export async function verifyDeviceSignatureRemote(params: {
   challenge: string;
   derSignatureBase64: string;
 }): Promise<DigitalSignatureVerificationResult | null> {
-  if (!canUseLiveBackend()) return null;
+  if (!canUseLiveBackend()) {
+    if (env.enableDemoData) return null;
+    throw new Error("Authentication required for backend signature verification.");
+  }
 
   try {
     const res = await apiClient.post<{
@@ -421,7 +436,10 @@ export async function fetchCustomerBehaviourRemote(customerId: string): Promise<
   events: SanitizedBehaviourEvent[];
   analysis: BackendBehaviourAnalysisDto;
 } | null> {
-  if (!canUseLiveBackend()) return null;
+  if (!canUseLiveBackend()) {
+    if (env.enableDemoData) return null;
+    throw new Error("Authentication required to load customer behaviour telemetry.");
+  }
 
   try {
     const [eventsRes, analysisRes] = await Promise.all([

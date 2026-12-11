@@ -245,3 +245,110 @@ export async function getDeviceActivity(deviceId: string) {
     sessions,
   };
 }
+
+export async function getCrossCustomerDeviceClusters() {
+  const [devices, sharedRels] = await Promise.all([
+    prisma.device.findMany({
+      include: {
+        customer: {
+          select: {
+            id: true,
+            externalId: true,
+            fullName: true,
+            riskScore: true,
+            riskLevel: true,
+            isFlagged: true,
+          },
+        },
+        signatures: {
+          where: { isActive: true },
+          select: { id: true, algorithm: true, registeredAt: true },
+        },
+        _count: { select: { transactions: true, sessions: true } },
+      },
+      orderBy: { lastSeenAt: 'desc' },
+      take: 100,
+    }),
+    prisma.accountRelationship.findMany({
+      where: { relationshipType: 'SHARED_DEVICE' },
+      include: {
+        sourceCustomer: {
+          select: { id: true, externalId: true, fullName: true, riskScore: true, riskLevel: true },
+        },
+        targetCustomer: {
+          select: { id: true, externalId: true, fullName: true, riskScore: true, riskLevel: true },
+        },
+      },
+    }),
+  ]);
+
+  const deviceProfiles = devices.map((d) => {
+    const linkedFromEdges = sharedRels
+      .filter((r) => r.sharedAttribute === d.fingerprintHash)
+      .flatMap((r) => [r.sourceCustomer, r.targetCustomer]);
+    const uniqueLinkedCustomers = Array.from(
+      new Map(
+        [d.customer, ...linkedFromEdges].map((c) => [c.id, c])
+      ).values()
+    );
+    const hasCryptoIdentity = d.signatures.length > 0;
+    const reputationScore = Math.max(
+      0,
+      Math.min(
+        100,
+        (d.isTrusted ? 85 : 40) +
+          (hasCryptoIdentity ? 15 : -10) -
+          (uniqueLinkedCustomers.length > 1 ? 35 : 0)
+      )
+    );
+
+    return {
+      deviceId: d.id,
+      fingerprintHash: d.fingerprintHash,
+      deviceName: d.deviceName,
+      os: d.os,
+      browser: d.browser,
+      isTrusted: d.isTrusted,
+      hasCryptographicIdentity: hasCryptoIdentity,
+      cryptographicAlgorithm: d.signatures[0]?.algorithm ?? null,
+      identityModeNote: hasCryptoIdentity
+        ? 'Hardware/browser ECDSA P-256 public key registered (cryptographic device identity verified independently of browser fingerprint).'
+        : 'Browser/device metadata reference only — NOT cryptographic identity.',
+      reputationScore,
+      reuseDetected: uniqueLinkedCustomers.length > 1,
+      linkedCustomerCount: uniqueLinkedCustomers.length,
+      linkedCustomers: uniqueLinkedCustomers,
+      transactionCount: d._count.transactions,
+      sessionCount: d._count.sessions,
+      firstSeenAt: d.firstSeenAt.toISOString(),
+      lastSeenAt: d.lastSeenAt.toISOString(),
+    };
+  });
+
+  const sharedFingerprintClusters = Array.from(
+    sharedRels.reduce((map, rel) => {
+      const existing = map.get(rel.sharedAttribute) ?? {
+        fingerprintHash: rel.sharedAttribute,
+        confidenceScore: rel.confidenceScore,
+        customers: new Map<string, { id: string; externalId: string; fullName: string; riskScore: number; riskLevel: string }>(),
+      };
+      existing.customers.set(rel.sourceCustomer.id, rel.sourceCustomer);
+      existing.customers.set(rel.targetCustomer.id, rel.targetCustomer);
+      map.set(rel.sharedAttribute, existing);
+      return map;
+    }, new Map<string, { fingerprintHash: string; confidenceScore: number; customers: Map<string, { id: string; externalId: string; fullName: string; riskScore: number; riskLevel: string }> }>())
+    .values()
+  ).map((c) => ({
+    fingerprintHash: c.fingerprintHash,
+    confidenceScore: c.confidenceScore,
+    customerCount: c.customers.size,
+    customers: Array.from(c.customers.values()),
+  }));
+
+  return {
+    devices: deviceProfiles,
+    sharedClusters: sharedFingerprintClusters,
+    privacyAndSecurityNote:
+      'Browser/device metadata and fingerprint references are distinct from Web Crypto ECDSA P-256 cryptographic device identity. No private keys are stored on the server.',
+  };
+}

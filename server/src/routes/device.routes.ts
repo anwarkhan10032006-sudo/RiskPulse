@@ -24,6 +24,10 @@ router.post(
   deviceController.verifyDeviceSignature
 );
 router.get(
+  '/clusters/overview',
+  deviceController.getDeviceClusters
+);
+router.get(
   '/:deviceId/activity',
   validate(deviceActivityParamSchema),
   deviceController.getDeviceActivity

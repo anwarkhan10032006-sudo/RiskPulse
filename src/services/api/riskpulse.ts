@@ -89,6 +89,11 @@ interface BackendAlertDto {
   riskScore: number;
   riskLevel: string;
   status: string;
+  assignedToId?: string | null;
+  escalatedAt?: string | null;
+  occurrenceCount?: number;
+  convertedCaseId?: string | null;
+  assignedTo?: { id: string; name: string } | null;
   createdAt: string;
   updatedAt: string;
   customer?: {
@@ -300,10 +305,16 @@ export function mapBackendAlertToItem(
     title: dto.title,
     description: dto.description,
     severity: mapRiskLevel(dto.riskLevel),
+    riskScore: Math.round(dto.riskScore),
     status: mapAlertStatus(dto.status),
     customerId: dto.customerId,
     customerName: dto.customer?.fullName,
     investigationId: caseNumberByCustomerId?.get(dto.customerId),
+    assignedToId: dto.assignedToId ?? null,
+    assignedToName: dto.assignedTo?.name ?? null,
+    occurrenceCount: dto.occurrenceCount ?? 1,
+    escalatedAt: dto.escalatedAt ?? null,
+    convertedCaseId: dto.convertedCaseId ?? null,
     createdAt: dto.createdAt,
     sourceModule: "core",
     indicators: signals,
@@ -606,6 +617,7 @@ export async function fetchAlerts(): Promise<{
 export async function updateAlertStatusRemote(
   alertId: string,
   status: AlertStatus,
+  resolutionNote?: string,
 ): Promise<{ updated: boolean; isSynthetic: boolean }> {
   return withDemoFallback<{ updated: boolean; isSynthetic: boolean }>(
     async () => {
@@ -616,13 +628,45 @@ export async function updateAlertStatusRemote(
       } else if (status === "resolved") {
         await apiClient.patch(
           `/alerts/${encodeURIComponent(alertId)}/resolve`,
-          { status: "RESOLVED" },
+          { status: "RESOLVED", resolutionNote },
         );
       }
       return { updated: true, isSynthetic: false };
     },
     () => ({ updated: true, isSynthetic: true }),
   );
+}
+
+export async function assignAlertRemote(
+  alertId: string,
+  assignedToId: string | null,
+): Promise<{ updated: boolean }> {
+  await apiClient.patch(`/alerts/${encodeURIComponent(alertId)}/assign`, {
+    assignedToId,
+  });
+  return { updated: true };
+}
+
+export async function escalateAlertRemote(
+  alertId: string,
+  reason: string,
+): Promise<{ updated: boolean }> {
+  await apiClient.patch(`/alerts/${encodeURIComponent(alertId)}/escalate`, {
+    reason,
+  });
+  return { updated: true };
+}
+
+export async function convertAlertToCaseRemote(
+  alertId: string,
+): Promise<{ caseId: string; caseNumber: string }> {
+  const response = await apiClient.post<{
+    investigationCase: { id: string; caseNumber: string };
+  }>(`/alerts/${encodeURIComponent(alertId)}/convert-to-case`);
+  return {
+    caseId: response.data.investigationCase.id,
+    caseNumber: response.data.investigationCase.caseNumber,
+  };
 }
 
 export async function fetchReportsSummary(

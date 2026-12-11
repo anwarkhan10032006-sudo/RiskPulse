@@ -11,6 +11,10 @@ export interface RiskIndicator {
   severity: RiskLevel;
   description: string;
   weight?: number;
+  ruleTriggered?: string;
+  recommendedAction?: string;
+  timestamp?: string;
+  evidence?: Record<string, unknown>;
 }
 
 export interface CustomerActivityItem {
@@ -45,10 +49,16 @@ export interface AlertItem {
   title: string;
   description: string;
   severity: RiskLevel;
+  riskScore?: number;
   status: AlertStatus;
   customerId?: string;
   customerName?: string;
   investigationId?: string;
+  assignedToId?: string | null;
+  assignedToName?: string | null;
+  occurrenceCount?: number;
+  escalatedAt?: string | null;
+  convertedCaseId?: string | null;
   createdAt: string;
   sourceModule: "core" | "customer-intelligence" | "fraud-intelligence";
   indicators?: string[];

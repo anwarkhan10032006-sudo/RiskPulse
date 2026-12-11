@@ -13,9 +13,16 @@ import type {
   CopilotQueryPayload,
   CopilotQueryResponse,
   CrossAccountLink,
+  FraudNetworkClusterSummary,
   FraudNetworkGraph,
+  FraudNetworkHubSummary,
+  FraudNetworkNodeDetail,
   InvestigationCase,
+  MuleChainSummary,
   MuleClusterIndicator,
+  MuleFlowLink,
+  NetworkEntityType,
+  NetworkInvestigationSnapshot,
   RecommendationDecisionStatus,
   SharedAttributeType,
   VerificationRecommendation,
@@ -34,7 +41,22 @@ export const BACKEND_INVESTIGATION_ENDPOINTS = {
   caseDetail: (id: string) => `/cases/${encodeURIComponent(id)}`,
   caseNotes: (id: string) => `/cases/${encodeURIComponent(id)}/notes`,
   caseFeedback: (id: string) => `/cases/${encodeURIComponent(id)}/feedback`,
+  caseAttachments: (id: string) => `/cases/${encodeURIComponent(id)}/attachments`,
+  caseReview: (id: string) => `/cases/${encodeURIComponent(id)}/review`,
+  caseReport: (id: string) => `/cases/${encodeURIComponent(id)}/report`,
+  caseAssignees: "/cases/assignees/list",
+  copilotQuery: "/copilot/query",
+  defaultNetwork: "/network",
   network: (customerId: string) => `/network/${encodeURIComponent(customerId)}`,
+  networkHistory: (customerId: string) =>
+    `/network/${encodeURIComponent(customerId)}/history`,
+  networkExport: (customerId: string) =>
+    `/network/${encodeURIComponent(customerId)}/export`,
+  mules: "/mules",
+  riskEngineConfig: "/risk-engine/config",
+  riskRuleUpdate: (code: string) => `/risk-engine/rules/${encodeURIComponent(code)}`,
+  riskThresholdsUpdate: "/risk-engine/thresholds",
+  deviceClusters: "/devices/clusters/overview",
   transactions: "/transactions",
   behaviour: (customerId: string) => `/behaviour/${encodeURIComponent(customerId)}`,
   alerts: "/alerts",
@@ -54,10 +76,42 @@ interface BackendCaseDto {
   id: string;
   caseNumber: string;
   customerId: string;
+  assignedToId?: string | null;
   title: string;
   summary: string;
   status: string;
   priority: string;
+  dueAt?: string | null;
+  escalatedAt?: string | null;
+  escalationReason?: string | null;
+  closureReason?: string | null;
+  reviewStatus?: string | null;
+  reviewNotes?: string | null;
+  reviewedAt?: string | null;
+  reviewedBy?: { id: string; name: string } | null;
+  evidenceAttachments?: Array<{
+    id: string;
+    title: string;
+    entityType: "TRANSACTION" | "DEVICE" | "ALERT" | "NETWORK" | "DOCUMENT" | "NOTE";
+    entityId: string;
+    notes?: string | null;
+    addedAt: string;
+  }> | null;
+  relatedCases?: Array<{
+    id: string;
+    caseNumber: string;
+    title: string;
+    status: string;
+    priority: string;
+  }>;
+  statusHistory?: Array<{
+    id: string;
+    fromStatus?: string | null;
+    toStatus: string;
+    reason?: string | null;
+    createdAt: string;
+    actor?: { id: string; name: string; role: string } | null;
+  }>;
   createdAt: string;
   updatedAt: string;
   customer?: {
@@ -89,6 +143,7 @@ interface BackendCaseDto {
 
 interface BackendNetworkResponseDto {
   rootCustomerId: string;
+  depth?: number;
   nodes: Array<{
     id: string;
     externalId: string;
@@ -104,8 +159,46 @@ interface BackendNetworkResponseDto {
     relationshipType: string;
     sharedAttribute: string;
     confidenceScore: number;
+    origin?: "STORED" | "DYNAMIC";
     detectedAt: string;
   }>;
+  entityNodes?: Array<{
+    id: string;
+    entityType: NetworkEntityType;
+    label: string;
+    sublabel?: string;
+    riskScore: number;
+    riskLevel: string;
+    customerId?: string;
+    externalId?: string;
+    isRoot?: boolean;
+    isHub?: boolean;
+    degree?: number;
+  }>;
+  entityEdges?: Array<{
+    id: string;
+    source: string;
+    target: string;
+    relationshipType: string;
+    sharedAttribute: string;
+    confidenceScore: number;
+    origin?: "STORED" | "DYNAMIC";
+    detectedAt: string;
+  }>;
+  clusters?: Array<
+    Omit<FraudNetworkClusterSummary, "riskLevel"> & { riskLevel: string }
+  >;
+  hubs?: FraudNetworkHubSummary[];
+  nodeDetails?: Record<string, FraudNetworkNodeDetail>;
+  networkRisk?: {
+    suspicionScore: number;
+    riskLevel: string;
+    independentSignalsCount: number;
+    summary: string;
+  };
+  metadata?: {
+    disclaimer?: string;
+  };
 }
 
 const caseNumberToBackendId = new Map<string, string>();
@@ -171,8 +264,22 @@ function mapBackendCase(dto: BackendCaseDto): InvestigationCase {
     customerId: dto.customerId,
     customerName: dto.customer?.fullName ?? dto.customerId,
     assignee: dto.assignedTo?.name ?? "Unassigned",
+    assignedToId: dto.assignedTo?.id ?? dto.assignedToId ?? null,
     status: mapBackendCaseStatus(dto.status),
     severity: mapRiskLevel(dto.priority),
+    dueAt: dto.dueAt ?? null,
+    escalatedAt: dto.escalatedAt ?? null,
+    escalationReason: dto.escalationReason ?? null,
+    closureReason: dto.closureReason ?? null,
+    reviewStatus: dto.reviewStatus ?? null,
+    reviewNotes: dto.reviewNotes ?? null,
+    reviewedAt: dto.reviewedAt ?? null,
+    reviewedByName: dto.reviewedBy?.name ?? null,
+    evidenceAttachments: Array.isArray(dto.evidenceAttachments)
+      ? dto.evidenceAttachments
+      : [],
+    relatedCases: dto.relatedCases ?? [],
+    statusHistory: dto.statusHistory ?? [],
     linkedAccountIds: [dto.customer?.externalId ?? dto.customerId],
     linkedTransactionIds: [],
     indicators: [],
@@ -293,17 +400,103 @@ export async function fetchInvestigationCaseById(caseId: string): Promise<{
 export async function updateInvestigationCaseStatus(
   caseId: string,
   status: CaseWorkflowStatus,
+  reason?: string,
 ): Promise<{ ok: boolean; isSynthetic: boolean }> {
   return withDemoFallback<{ ok: boolean; isSynthetic: boolean }>(
     async () => {
       const backendId = await resolveBackendCaseId(caseId);
+      const mapped = toBackendCaseStatus(status);
       await apiClient.patch(BACKEND_INVESTIGATION_ENDPOINTS.caseDetail(backendId), {
-        status: toBackendCaseStatus(status),
+        status: mapped,
+        ...(mapped === "ESCALATED" && reason ? { escalationReason: reason } : {}),
+        ...(mapped.startsWith("CLOSED_") && reason ? { closureReason: reason } : {}),
       });
       return { ok: true, isSynthetic: false };
     },
     () => ({ ok: true, isSynthetic: true }),
   );
+}
+
+export async function fetchCaseAssignees(): Promise<
+  Array<{ id: string; name: string; email: string; role: string }>
+> {
+  return withDemoFallback(
+    async () => {
+      const response = await apiClient.get<{
+        assignees: Array<{ id: string; name: string; email: string; role: string }>;
+      }>(BACKEND_INVESTIGATION_ENDPOINTS.caseAssignees);
+      return response.data.assignees;
+    },
+    () => [],
+  );
+}
+
+export async function updateInvestigationCaseDetails(
+  caseId: string,
+  patch: {
+    priority?: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+    assignedToId?: string | null;
+    dueAt?: string | null;
+    escalationReason?: string;
+    closureReason?: string;
+    relatedCaseIds?: string[];
+  },
+): Promise<{ ok: boolean; isSynthetic: boolean }> {
+  return withDemoFallback<{ ok: boolean; isSynthetic: boolean }>(
+    async () => {
+      const backendId = await resolveBackendCaseId(caseId);
+      await apiClient.patch(
+        BACKEND_INVESTIGATION_ENDPOINTS.caseDetail(backendId),
+        patch,
+      );
+      return { ok: true, isSynthetic: false };
+    },
+    () => ({ ok: true, isSynthetic: true }),
+  );
+}
+
+export async function attachCaseEvidence(
+  caseId: string,
+  payload: {
+    title: string;
+    entityType: "TRANSACTION" | "DEVICE" | "ALERT" | "NETWORK" | "DOCUMENT" | "NOTE";
+    entityId: string;
+    notes?: string;
+  },
+): Promise<{ ok: boolean }> {
+  const backendId = await resolveBackendCaseId(caseId);
+  await apiClient.post(
+    BACKEND_INVESTIGATION_ENDPOINTS.caseAttachments(backendId),
+    payload,
+  );
+  return { ok: true };
+}
+
+export async function submitSupervisorReview(
+  caseId: string,
+  payload: {
+    reviewStatus: "APPROVED" | "CHANGES_REQUESTED";
+    reviewNotes: string;
+  },
+): Promise<{ ok: boolean }> {
+  const backendId = await resolveBackendCaseId(caseId);
+  await apiClient.post(
+    BACKEND_INVESTIGATION_ENDPOINTS.caseReview(backendId),
+    payload,
+  );
+  return { ok: true };
+}
+
+export async function exportCaseReport(
+  caseId: string,
+): Promise<{ filename: string; content: string; mimeType: string }> {
+  const backendId = await resolveBackendCaseId(caseId);
+  const response = await apiClient.get<{
+    filename: string;
+    content: string;
+    mimeType: string;
+  }>(BACKEND_INVESTIGATION_ENDPOINTS.caseReport(backendId));
+  return response.data;
 }
 
 export async function addInvestigationCaseNote(
@@ -406,32 +599,81 @@ export async function fetchCrossAccountLinkage(accountId: string): Promise<{
 
 export async function fetchFraudNetwork(
   customerId?: string,
+  options?: { depth?: number; expand?: string[] },
 ): Promise<FraudNetworkGraph> {
-  if (!customerId) {
-    return SYNTHETIC_FRAUD_NETWORK;
-  }
-
   return withDemoFallback<FraudNetworkGraph>(
     async () => {
-      const response = await apiClient.get<BackendNetworkResponseDto>(
-        BACKEND_INVESTIGATION_ENDPOINTS.network(customerId),
-      );
+      const endpoint = customerId
+        ? BACKEND_INVESTIGATION_ENDPOINTS.network(customerId)
+        : BACKEND_INVESTIGATION_ENDPOINTS.defaultNetwork;
+      const response = await apiClient.get<BackendNetworkResponseDto>(endpoint, {
+        params: {
+          depth: options?.depth ?? 2,
+          expand: options?.expand?.length ? options.expand.join(",") : undefined,
+        },
+      });
+      const d = response.data;
       return {
-        nodes: response.data.nodes.map((n) => ({
+        rootCustomerId: d.rootCustomerId,
+        depth: d.depth ?? 2,
+        nodes: d.nodes.map((n) => ({
           id: n.id,
           label: `${n.label} (${n.externalId})`,
           entityType: "account",
           riskLevel: mapRiskLevel(n.riskLevel),
           riskScore: Math.round(n.riskScore),
+          customerId: n.id,
+          externalId: n.externalId,
+          isRoot: n.isRoot,
         })),
-        edges: response.data.edges.map((e) => ({
+        edges: d.edges.map((e) => ({
           id: e.id,
           source: e.source,
           target: e.target,
           relationship: e.relationshipType,
+          sharedAttribute: e.sharedAttribute,
           weight: e.confidenceScore,
           flagged: e.confidenceScore >= 0.7,
+          detectedAt: e.detectedAt,
+          origin: e.origin,
         })),
+        entityNodes: d.entityNodes?.map((en) => ({
+          id: en.id,
+          label: en.label,
+          sublabel: en.sublabel,
+          entityType: en.entityType,
+          riskLevel: mapRiskLevel(en.riskLevel),
+          riskScore: Math.round(en.riskScore),
+          customerId: en.customerId,
+          externalId: en.externalId,
+          isRoot: en.isRoot,
+          isHub: en.isHub,
+          degree: en.degree,
+        })),
+        entityEdges: d.entityEdges?.map((ee) => ({
+          id: ee.id,
+          source: ee.source,
+          target: ee.target,
+          relationship: ee.relationshipType,
+          sharedAttribute: ee.sharedAttribute,
+          weight: ee.confidenceScore,
+          flagged: ee.confidenceScore >= 0.7,
+          detectedAt: ee.detectedAt,
+          origin: ee.origin,
+        })),
+        clusters: d.clusters?.map((cl) => ({
+          ...cl,
+          riskLevel: mapRiskLevel(cl.riskLevel),
+        })),
+        hubs: d.hubs,
+        nodeDetails: d.nodeDetails,
+        networkRisk: d.networkRisk
+          ? {
+              ...d.networkRisk,
+              riskLevel: mapRiskLevel(d.networkRisk.riskLevel),
+            }
+          : undefined,
+        disclaimer: d.metadata?.disclaimer,
         isSynthetic: false,
       };
     },
@@ -439,92 +681,125 @@ export async function fetchFraudNetwork(
   );
 }
 
-// Derives explainable mule pattern leads from real transaction + network data when live;
-// falls back to labelled synthetic demo data when backend is unavailable.
+export async function fetchNetworkHistory(
+  customerId: string,
+): Promise<NetworkInvestigationSnapshot[]> {
+  return withDemoFallback<NetworkInvestigationSnapshot[]>(
+    async () => {
+      const response = await apiClient.get<{
+        items: NetworkInvestigationSnapshot[];
+      }>(BACKEND_INVESTIGATION_ENDPOINTS.networkHistory(customerId));
+      return response.data.items;
+    },
+    () => [],
+  );
+}
+
+export async function saveNetworkSnapshot(
+  customerId: string,
+  payload?: { title?: string; summary?: string },
+): Promise<NetworkInvestigationSnapshot> {
+  const response = await apiClient.post<{
+    snapshot: NetworkInvestigationSnapshot;
+  }>(BACKEND_INVESTIGATION_ENDPOINTS.networkHistory(customerId), payload ?? {});
+  return response.data.snapshot;
+}
+
+export async function exportNetworkReport(
+  customerId: string,
+  format: "json" | "csv",
+): Promise<{ filename: string; content: string; mimeType: string }> {
+  const response = await apiClient.get<{
+    filename: string;
+    content: string;
+    mimeType: string;
+  }>(BACKEND_INVESTIGATION_ENDPOINTS.networkExport(customerId), {
+    params: { format },
+  });
+  return response.data;
+}
+
 export async function fetchMuleClusters(customerId?: string): Promise<{
   clusters: MuleClusterIndicator[];
+  disclaimer?: string;
+  analyzedTransactions?: number;
   isSynthetic: boolean;
 }> {
   return withDemoFallback<{
     clusters: MuleClusterIndicator[];
+    disclaimer?: string;
+    analyzedTransactions?: number;
     isSynthetic: boolean;
   }>(
     async () => {
-      const txRes = await apiClient.get<{
-        items: Array<{
-          id: string;
-          customerId: string;
-          amount: number;
-          status: string;
-          channel: string;
-          beneficiaryId: string | null;
-          riskScore: number | null;
-          timestamp: string;
+      const response = await apiClient.get<{
+        clusters: Array<{
+          clusterId: string;
+          label: string;
+          primaryCustomerId: string;
+          accountIds: string[];
+          customerNames: Array<{ id: string; externalId: string; fullName: string }>;
+          intermediaryAccounts: Array<{
+            accountNumber: string;
+            name: string;
+            bankCode: string;
+            senderCount: number;
+            totalVolume: number;
+          }>;
+          fanInCount: number;
+          fanOutCount: number;
+          passThroughRatio: number;
+          avgHoldMinutes: number;
+          suspicionScore: number;
+          riskLevel: string;
+          signals: Array<{
+            code: string;
+            label: string;
+            severity: string;
+            description: string;
+            weight: number;
+          }>;
+          chains: MuleChainSummary[];
+          flows: MuleFlowLink[];
         }>;
-      }>(BACKEND_INVESTIGATION_ENDPOINTS.transactions, {
-        params: {
-          customerId: customerId || undefined,
-          limit: 50,
-        },
+        disclaimer: string;
+        analyzedTransactions: number;
+      }>(BACKEND_INVESTIGATION_ENDPOINTS.mules, {
+        params: { customerId: customerId || undefined },
       });
 
-      const byCustomer = new Map<
-        string,
-        typeof txRes.data.items
-      >();
-      for (const tx of txRes.data.items) {
-        const list = byCustomer.get(tx.customerId) ?? [];
-        list.push(tx);
-        byCustomer.set(tx.customerId, list);
-      }
+      const clusters: MuleClusterIndicator[] = response.data.clusters.map((c) => ({
+        clusterId: c.clusterId,
+        label: c.label,
+        primaryCustomerId: c.primaryCustomerId,
+        accountIds: c.accountIds,
+        customerNames: c.customerNames,
+        intermediaryAccounts: c.intermediaryAccounts,
+        fanInCount: c.fanInCount,
+        fanOutCount: c.fanOutCount,
+        passThroughRatio: c.passThroughRatio,
+        avgHoldMinutes: c.avgHoldMinutes,
+        riskScore: Math.round(c.suspicionScore),
+        riskLevel: mapRiskLevel(c.riskLevel),
+        indicators: c.signals.map((s) => ({
+          id: `${c.clusterId}-${s.code}`,
+          label: s.label,
+          category: "network",
+          severity: mapRiskLevel(s.severity),
+          description: s.description,
+          weight: s.weight,
+        })),
+        chains: c.chains,
+        flows: c.flows,
+        isSynthetic: false,
+      }));
 
-      const clusters: MuleClusterIndicator[] = [];
-      for (const [custId, txs] of byCustomer.entries()) {
-        const uniqueBeneficiaries = new Set(
-          txs.map((t) => t.beneficiaryId).filter(Boolean),
-        );
-        const flaggedCount = txs.filter(
-          (t) => (t.riskScore ?? 0) >= 60 || t.status === "FLAGGED",
-        ).length;
-        if (txs.length < 2 && flaggedCount === 0) continue;
-
-        const maxScore = Math.max(...txs.map((t) => Math.round(t.riskScore ?? 0)), 0);
-        const passThroughRatio = Number(
-          Math.min(0.98, uniqueBeneficiaries.size / Math.max(txs.length, 1)).toFixed(2),
-        );
-
-        clusters.push({
-          clusterId: `FLOW-${custId.slice(0, 8)}`,
-          label: `Account Flow Pattern (${custId})`,
-          accountIds: [custId, ...Array.from(uniqueBeneficiaries).slice(0, 3) as string[]],
-          fanInCount: txs.length,
-          fanOutCount: uniqueBeneficiaries.size,
-          passThroughRatio,
-          avgHoldMinutes: txs.length > 1 ? 12 : 30,
-          riskScore: maxScore,
-          riskLevel:
-            maxScore >= 80
-              ? "critical"
-              : maxScore >= 60
-                ? "high"
-                : maxScore >= 35
-                  ? "medium"
-                  : "low",
-          indicators: [
-            {
-              id: `MULE-IND-${custId}`,
-              label: "Intermediary Flow Lead",
-              category: "network",
-              severity: maxScore >= 60 ? "high" : "medium",
-              description: `${txs.length} transaction(s) across ${uniqueBeneficiaries.size} distinct beneficiary target(s); ${flaggedCount} elevated-risk event(s). Investigation lead only.`,
-              weight: 0.4,
-            },
-          ],
-          isSynthetic: false,
-        });
-      }
-
-      return { clusters, isSynthetic: false };
+      return {
+        clusters,
+        disclaimer: response.data.disclaimer,
+        analyzedTransactions: response.data.analyzedTransactions,
+        isSynthetic: false,
+      };
     },
     () => ({
       clusters: SYNTHETIC_MULE_CLUSTERS,
@@ -761,13 +1036,40 @@ export async function queryInvestigationCopilot(
 ): Promise<CopilotQueryResponse> {
   return withDemoFallback<CopilotQueryResponse>(
     async () => {
-      const response = await apiClient.post<CopilotQueryResponse["reply"]>(
-        DRAFT_UNIMPLEMENTED_ENDPOINTS.copilotQuery,
-        payload,
-      );
+      const response = await apiClient.post<{
+        mode: "DETERMINISTIC_GROUNDED_ASSISTANT";
+        engineLabel: string;
+        content: string;
+        facts: string[];
+        inferences: string[];
+        recommendations: string[];
+        missingEvidence: string[];
+        citedIds: string[];
+        isAdvisory: true;
+        generatedAt: string;
+      }>(BACKEND_INVESTIGATION_ENDPOINTS.copilotQuery, {
+        prompt: payload.prompt,
+        caseId: payload.caseId || undefined,
+        customerId: payload.customerId || undefined,
+      });
+
+      const d = response.data;
       return {
-        reply: { ...response.data, mode: "llm_proxy" },
-        isSynthetic: Boolean(response.meta?.isSynthetic),
+        reply: {
+          id: `COPILOT-DB-${Date.now()}`,
+          role: "assistant",
+          mode: d.mode,
+          engineLabel: d.engineLabel,
+          content: d.content,
+          facts: d.facts,
+          inferences: d.inferences,
+          recommendations: d.recommendations,
+          missingEvidence: d.missingEvidence,
+          citedIds: d.citedIds,
+          timestamp: d.generatedAt,
+          isAdvisory: true,
+        },
+        isSynthetic: false,
       };
     },
     () => {
@@ -800,10 +1102,12 @@ export async function queryInvestigationCopilot(
           id: `COPILOT-LOCAL-${Date.now()}`,
           role: "assistant",
           mode: "local_evidence_synthesis",
-          content: `Local Evidence Synthesis (Backend LLM proxy not configured) for "${payload.prompt}".`,
+          engineLabel: "Offline Fallback Evidence Synthesis (Backend unreachable)",
+          content: `Offline Local Evidence Synthesis for "${payload.prompt}".`,
           facts,
           inferences,
           recommendations,
+          missingEvidence: ["Backend database unreachable — operating in synthetic fallback mode."],
           citedIds: [
             ...(payload.caseId ? [payload.caseId] : []),
             ...(snap?.transactionIds ?? []),
