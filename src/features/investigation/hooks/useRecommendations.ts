@@ -101,11 +101,12 @@ export function useRecommendations(options: UseRecommendationsOptions = {}) {
     async (
       id: string,
       decision: Exclude<RecommendationDecisionStatus, "pending">,
+      caseId?: string,
     ) => {
       setSubmittingId(id);
       setActionMessage(null);
       try {
-        const res = await submitRecommendationDecision(id, decision);
+        const res = await submitRecommendationDecision(id, decision, caseId);
         setItems((prev) =>
           prev.map((item) =>
             item.id === id ? { ...item, status: decision } : item,
@@ -115,7 +116,7 @@ export function useRecommendations(options: UseRecommendationsOptions = {}) {
           type: "success",
           text: res.isSynthetic
             ? `Recommendation ${id} marked as "${decision}" in local synthetic demo mode (not persisted to backend).`
-            : `Recommendation ${id} recorded as "${decision}".`,
+            : `Recommendation ${id} persisted as "${decision}".`,
         });
       } catch (err) {
         setActionMessage({

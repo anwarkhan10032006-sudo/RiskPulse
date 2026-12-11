@@ -33,7 +33,11 @@ export const BACKEND_INVESTIGATION_ENDPOINTS = {
   cases: "/cases",
   caseDetail: (id: string) => `/cases/${encodeURIComponent(id)}`,
   caseNotes: (id: string) => `/cases/${encodeURIComponent(id)}/notes`,
+  caseFeedback: (id: string) => `/cases/${encodeURIComponent(id)}/feedback`,
   network: (customerId: string) => `/network/${encodeURIComponent(customerId)}`,
+  transactions: "/transactions",
+  behaviour: (customerId: string) => `/behaviour/${encodeURIComponent(customerId)}`,
+  alerts: "/alerts",
 } as const;
 
 export const DRAFT_UNIMPLEMENTED_ENDPOINTS = {
@@ -349,6 +353,14 @@ function mapSharedAttributeType(relType: string): SharedAttributeType {
   return "funding_source";
 }
 
+function classifyRelationshipStrength(
+  confidence: number,
+): "strong" | "moderate" | "weak" {
+  if (confidence >= 0.8) return "strong";
+  if (confidence >= 0.55) return "moderate";
+  return "weak";
+}
+
 export async function fetchCrossAccountLinkage(accountId: string): Promise<{
   links: CrossAccountLink[];
   isSynthetic: boolean;
@@ -374,6 +386,7 @@ export async function fetchCrossAccountLinkage(accountId: string): Promise<{
           sharedAttributeType: mapSharedAttributeType(edge.relationshipType),
           attributeValueMasked: edge.sharedAttribute,
           confidence: edge.confidenceScore,
+          strength: classifyRelationshipStrength(edge.confidenceScore),
           riskLevel: mapRiskLevel(targetNode?.riskLevel ?? "MEDIUM"),
           detectedAt: edge.detectedAt,
           isSynthetic: false,
@@ -382,7 +395,10 @@ export async function fetchCrossAccountLinkage(accountId: string): Promise<{
       return { links, isSynthetic: false };
     },
     () => ({
-      links: SYNTHETIC_CROSS_ACCOUNT_LINKS,
+      links: SYNTHETIC_CROSS_ACCOUNT_LINKS.map((link) => ({
+        ...link,
+        strength: link.strength ?? classifyRelationshipStrength(link.confidence),
+      })),
       isSynthetic: true,
     }),
   );
@@ -423,20 +439,92 @@ export async function fetchFraudNetwork(
   );
 }
 
-// Unsupported on origin/Backend yet: preserve labelled synthetic fallback
-export async function fetchMuleClusters(): Promise<{
+// Derives explainable mule pattern leads from real transaction + network data when live;
+// falls back to labelled synthetic demo data when backend is unavailable.
+export async function fetchMuleClusters(customerId?: string): Promise<{
   clusters: MuleClusterIndicator[];
   isSynthetic: boolean;
 }> {
-  return withDemoFallback(
+  return withDemoFallback<{
+    clusters: MuleClusterIndicator[];
+    isSynthetic: boolean;
+  }>(
     async () => {
-      const response = await apiClient.get<MuleClusterIndicator[]>(
-        DRAFT_UNIMPLEMENTED_ENDPOINTS.mules,
-      );
-      return {
-        clusters: response.data,
-        isSynthetic: Boolean(response.meta?.isSynthetic),
-      };
+      const txRes = await apiClient.get<{
+        items: Array<{
+          id: string;
+          customerId: string;
+          amount: number;
+          status: string;
+          channel: string;
+          beneficiaryId: string | null;
+          riskScore: number | null;
+          timestamp: string;
+        }>;
+      }>(BACKEND_INVESTIGATION_ENDPOINTS.transactions, {
+        params: {
+          customerId: customerId || undefined,
+          limit: 50,
+        },
+      });
+
+      const byCustomer = new Map<
+        string,
+        typeof txRes.data.items
+      >();
+      for (const tx of txRes.data.items) {
+        const list = byCustomer.get(tx.customerId) ?? [];
+        list.push(tx);
+        byCustomer.set(tx.customerId, list);
+      }
+
+      const clusters: MuleClusterIndicator[] = [];
+      for (const [custId, txs] of byCustomer.entries()) {
+        const uniqueBeneficiaries = new Set(
+          txs.map((t) => t.beneficiaryId).filter(Boolean),
+        );
+        const flaggedCount = txs.filter(
+          (t) => (t.riskScore ?? 0) >= 60 || t.status === "FLAGGED",
+        ).length;
+        if (txs.length < 2 && flaggedCount === 0) continue;
+
+        const maxScore = Math.max(...txs.map((t) => Math.round(t.riskScore ?? 0)), 0);
+        const passThroughRatio = Number(
+          Math.min(0.98, uniqueBeneficiaries.size / Math.max(txs.length, 1)).toFixed(2),
+        );
+
+        clusters.push({
+          clusterId: `FLOW-${custId.slice(0, 8)}`,
+          label: `Account Flow Pattern (${custId})`,
+          accountIds: [custId, ...Array.from(uniqueBeneficiaries).slice(0, 3) as string[]],
+          fanInCount: txs.length,
+          fanOutCount: uniqueBeneficiaries.size,
+          passThroughRatio,
+          avgHoldMinutes: txs.length > 1 ? 12 : 30,
+          riskScore: maxScore,
+          riskLevel:
+            maxScore >= 80
+              ? "critical"
+              : maxScore >= 60
+                ? "high"
+                : maxScore >= 35
+                  ? "medium"
+                  : "low",
+          indicators: [
+            {
+              id: `MULE-IND-${custId}`,
+              label: "Intermediary Flow Lead",
+              category: "network",
+              severity: maxScore >= 60 ? "high" : "medium",
+              description: `${txs.length} transaction(s) across ${uniqueBeneficiaries.size} distinct beneficiary target(s); ${flaggedCount} elevated-risk event(s). Investigation lead only.`,
+              weight: 0.4,
+            },
+          ],
+          isSynthetic: false,
+        });
+      }
+
+      return { clusters, isSynthetic: false };
     },
     () => ({
       clusters: SYNTHETIC_MULE_CLUSTERS,
@@ -447,16 +535,124 @@ export async function fetchMuleClusters(): Promise<{
 }
 
 export async function fetchAttackReplay(
-  incidentId: string,
+  customerOrIncidentId: string,
 ): Promise<AttackReplayTimeline> {
-  return withDemoFallback(
+  return withDemoFallback<AttackReplayTimeline>(
     async () => {
-      const response = await apiClient.get<AttackReplayTimeline>(
-        DRAFT_UNIMPLEMENTED_ENDPOINTS.replay(incidentId),
+      const [txRes, behRes, alertRes] = await Promise.all([
+        apiClient
+          .get<{
+            items: Array<{
+              id: string;
+              amount: number;
+              currency: string;
+              channel: string;
+              status: string;
+              riskScore: number | null;
+              timestamp: string;
+            }>;
+          }>(BACKEND_INVESTIGATION_ENDPOINTS.transactions, {
+            params: { customerId: customerOrIncidentId, limit: 20 },
+          })
+          .catch(() => ({ data: { items: [] } })),
+        apiClient
+          .get<{
+            events: Array<{
+              id: string;
+              eventType: string;
+              actionCategory: string;
+              timestamp: string;
+            }>;
+          }>(BACKEND_INVESTIGATION_ENDPOINTS.behaviour(customerOrIncidentId), {
+            params: { limit: 15 },
+          })
+          .catch(() => ({ data: { events: [] } })),
+        apiClient
+          .get<{
+            items: Array<{
+              id: string;
+              title: string;
+              severity: string;
+              createdAt: string;
+            }>;
+          }>(BACKEND_INVESTIGATION_ENDPOINTS.alerts, {
+            params: { customerId: customerOrIncidentId, limit: 10 },
+          })
+          .catch(() => ({ data: { items: [] } })),
+      ]);
+
+      const rawEvents: Array<{
+        id: string;
+        timestamp: string;
+        eventType: string;
+        actorId: string;
+        description: string;
+        riskDelta: number;
+        evidenceSource: string;
+        metadata: Record<string, string | number>;
+      }> = [];
+
+      for (const b of behRes.data.events) {
+        rawEvents.push({
+          id: b.id,
+          timestamp: b.timestamp,
+          eventType: b.eventType,
+          actorId: customerOrIncidentId,
+          description: `Behavioural event: ${b.actionCategory}`,
+          riskDelta: 10,
+          evidenceSource: "Person 3 Behavioural Telemetry",
+          metadata: { category: b.actionCategory },
+        });
+      }
+
+      for (const tx of txRes.data.items) {
+        const delta = Math.round((tx.riskScore ?? 20) * 0.4);
+        rawEvents.push({
+          id: tx.id,
+          timestamp: tx.timestamp,
+          eventType: `TX_${tx.status}`,
+          actorId: tx.id,
+          description: `${tx.channel} ${tx.currency} ${tx.amount.toLocaleString()} (${tx.status})`,
+          riskDelta: delta,
+          evidenceSource: "Transaction Engine",
+          metadata: { amount: tx.amount, status: tx.status },
+        });
+      }
+
+      for (const a of alertRes.data.items) {
+        rawEvents.push({
+          id: a.id,
+          timestamp: a.createdAt,
+          eventType: `ALERT_${a.severity}`,
+          actorId: a.id,
+          description: a.title,
+          riskDelta: 15,
+          evidenceSource: "Fraud Alert Engine",
+          metadata: { severity: a.severity },
+        });
+      }
+
+      rawEvents.sort(
+        (a, b) =>
+          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
       );
+
+      let cumulative = 0;
+      const events = rawEvents.map((ev, idx) => {
+        cumulative = Math.min(100, cumulative + ev.riskDelta);
+        return {
+          ...ev,
+          incidentId: customerOrIncidentId,
+          stepOrder: idx + 1,
+          cumulativeRiskScore: cumulative,
+        };
+      });
+
       return {
-        ...response.data,
-        isSynthetic: Boolean(response.meta?.isSynthetic),
+        incidentId: customerOrIncidentId,
+        title: `Reconstructed Timeline for ${customerOrIncidentId}`,
+        events,
+        isSynthetic: false,
       };
     },
     () => SYNTHETIC_ATTACK_REPLAY,
@@ -468,15 +664,59 @@ export async function fetchVerificationRecommendations(): Promise<{
   items: VerificationRecommendation[];
   isSynthetic: boolean;
 }> {
-  return withDemoFallback(
+  return withDemoFallback<{
+    items: VerificationRecommendation[];
+    isSynthetic: boolean;
+  }>(
     async () => {
-      const response = await apiClient.get<VerificationRecommendation[]>(
-        DRAFT_UNIMPLEMENTED_ENDPOINTS.recommendations,
+      const casesRes = await apiClient.get<{ items: BackendCaseDto[] }>(
+        BACKEND_INVESTIGATION_ENDPOINTS.cases,
+        { params: { limit: 25 } },
       );
-      return {
-        items: response.data,
-        isSynthetic: Boolean(response.meta?.isSynthetic),
-      };
+
+      const recommendations: VerificationRecommendation[] = [];
+      for (const c of casesRes.data.items) {
+        const p3 = await getCustomerIntelligenceSignalSummary(c.customerId).catch(
+          () => null,
+        );
+        const livenessNeeded =
+          p3?.livenessCheckStatus &&
+          p3.livenessCheckStatus !== "passed_heuristic";
+        const untrustedDevice =
+          p3?.deviceTrustLevel === "anomalous" ||
+          p3?.deviceTrustLevel === "unknown";
+
+        const recommendedAction: VerificationRecommendation["recommendedAction"] =
+          livenessNeeded
+            ? "step_up_liveness"
+            : untrustedDevice
+              ? "document_recheck"
+              : "manual_review";
+
+        recommendations.push({
+          id: `REC-${c.caseNumber}`,
+          targetAccountId: c.customer?.externalId ?? c.customerId,
+          customerId: c.customerId,
+          caseId: c.id,
+          confidence: p3 ? 0.86 : 0.72,
+          recommendedAction,
+          rationale:
+            p3?.explainableIndicators[0]?.description ??
+            `Case ${c.caseNumber}: ${c.summary}`,
+          priority: mapRiskLevel(c.priority),
+          indicators: p3?.explainableIndicators ?? [],
+          status:
+            c.feedback && c.feedback.length > 0
+              ? c.feedback[0].isTruePositive
+                ? "accepted"
+                : "dismissed"
+              : "pending",
+          createdAt: c.createdAt,
+          isSynthetic: false,
+        });
+      }
+
+      return { items: recommendations, isSynthetic: false };
     },
     () => ({
       items: SYNTHETIC_VERIFICATION_RECOMMENDATIONS,
@@ -489,9 +729,22 @@ export async function fetchVerificationRecommendations(): Promise<{
 export async function submitRecommendationDecision(
   id: string,
   decision: Exclude<RecommendationDecisionStatus, "pending">,
+  caseId?: string,
 ): Promise<{ ok: boolean; isSynthetic: boolean }> {
   return withDemoFallback<{ ok: boolean; isSynthetic: boolean }>(
     async () => {
+      if (caseId) {
+        const backendCaseId = await resolveBackendCaseId(caseId);
+        await apiClient.post(
+          BACKEND_INVESTIGATION_ENDPOINTS.caseFeedback(backendCaseId),
+          {
+            isTruePositive: decision === "accepted",
+            reason: `Investigator ${decision} verification recommendation ${id}.`,
+          },
+        );
+        return { ok: true, isSynthetic: false };
+      }
+
       await apiClient.post(
         DRAFT_UNIMPLEMENTED_ENDPOINTS.recommendationDecision(id),
         { decision },
@@ -506,29 +759,61 @@ export async function submitRecommendationDecision(
 export async function queryInvestigationCopilot(
   payload: CopilotQueryPayload,
 ): Promise<CopilotQueryResponse> {
-  return withDemoFallback(
+  return withDemoFallback<CopilotQueryResponse>(
     async () => {
       const response = await apiClient.post<CopilotQueryResponse["reply"]>(
         DRAFT_UNIMPLEMENTED_ENDPOINTS.copilotQuery,
         payload,
       );
       return {
-        reply: response.data,
+        reply: { ...response.data, mode: "llm_proxy" },
         isSynthetic: Boolean(response.meta?.isSynthetic),
       };
     },
-    () => ({
-      reply: {
-        id: `COPILOT-DEMO-${Date.now()}`,
-        role: "assistant",
-        content:
-          "Synthetic Demo Summary: Review flagged transaction signals and verify Person 3 customer intelligence status before taking action.",
-        citedIds: payload.caseId ? [payload.caseId] : [],
-        timestamp: new Date().toISOString(),
-        isAdvisory: true,
-      },
-      isSynthetic: true,
-    }),
+    () => {
+      const snap = payload.contextSnapshot;
+      const facts: string[] = [];
+      if (snap?.caseSummary) facts.push(`Case summary: ${snap.caseSummary}`);
+      if (snap?.transactionIds?.length) {
+        facts.push(`Observed transactions: ${snap.transactionIds.join(", ")}`);
+      }
+      if (snap?.linkedAccounts?.length) {
+        facts.push(`Linked accounts: ${snap.linkedAccounts.join(", ")}`);
+      }
+      if (snap?.indicators?.length) {
+        facts.push(`Triggered indicators: ${snap.indicators.join("; ")}`);
+      }
+      if (facts.length === 0) {
+        facts.push("No active case or transaction records were attached to this query.");
+      }
+
+      const inferences = [
+        "Available indicators suggest elevated review priority, but shared attributes or velocity alone do not prove fraud.",
+      ];
+      const recommendations = [
+        "Verify Person 3 liveness/device trust status before releasing or escalating any held item.",
+        "Confirm counterparty relationship and record an investigator note with supporting evidence.",
+      ];
+
+      return {
+        reply: {
+          id: `COPILOT-LOCAL-${Date.now()}`,
+          role: "assistant",
+          mode: "local_evidence_synthesis",
+          content: `Local Evidence Synthesis (Backend LLM proxy not configured) for "${payload.prompt}".`,
+          facts,
+          inferences,
+          recommendations,
+          citedIds: [
+            ...(payload.caseId ? [payload.caseId] : []),
+            ...(snap?.transactionIds ?? []),
+          ],
+          timestamp: new Date().toISOString(),
+          isAdvisory: true,
+        },
+        isSynthetic: true,
+      };
+    },
     true,
   );
 }

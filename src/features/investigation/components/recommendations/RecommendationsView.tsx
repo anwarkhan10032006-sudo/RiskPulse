@@ -221,6 +221,11 @@ export function RecommendationsView({
                       <Badge variant={decisionMeta.variant}>
                         {decisionMeta.label}
                       </Badge>
+                      {rec.confidence !== undefined ? (
+                        <Badge variant="info">
+                          {Math.round(rec.confidence * 100)}% confidence
+                        </Badge>
+                      ) : null}
                     </div>
                     <span className="text-[11px] text-rp-text-secondary">
                       {new Date(rec.createdAt).toLocaleString()}
@@ -272,7 +277,9 @@ export function RecommendationsView({
                           variant="outline"
                           size="sm"
                           disabled={isSubmitting}
-                          onClick={() => void recordDecision(rec.id, "dismissed")}
+                          onClick={() =>
+                            void recordDecision(rec.id, "dismissed", rec.caseId)
+                          }
                         >
                           <X className="h-3.5 w-3.5" />
                           <span>Dismiss</span>
@@ -280,7 +287,9 @@ export function RecommendationsView({
                         <Button
                           size="sm"
                           disabled={isSubmitting}
-                          onClick={() => void recordDecision(rec.id, "accepted")}
+                          onClick={() =>
+                            void recordDecision(rec.id, "accepted", rec.caseId)
+                          }
                         >
                           <Check className="h-3.5 w-3.5" />
                           <span>Accept</span>
