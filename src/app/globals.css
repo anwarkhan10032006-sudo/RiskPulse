@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+:root {
+  /* RiskPulse Core Palette */
+  --rp-bg: #0b1220;
+  --rp-sidebar: #111b2e;
+  --rp-card: #172338;
+  --rp-card-elevated: #1d2b44;
+  --rp-border: #26354b;
+
+  /* Brand & Semantic Accents */
+  --rp-primary: #8b5cf6;
+  --rp-primary-hover: #7c3aed;
+  --rp-success: #10b981;
+  --rp-warning: #f59e0b;
+  --rp-critical: #ef4444;
+  --rp-info: #38bdf8;
+
+  /* Text Hierarchy */
+  --rp-text: #f1f5f9;
+  --rp-text-secondary: #94a3b8;
+  --rp-text-muted: #64748b;
+
+  /* shadcn/ui Variable Mapping */
+  --background: #0b1220;
+  --foreground: #f1f5f9;
+  --card: #172338;
+  --card-foreground: #f1f5f9;
+  --popover: #172338;
+  --popover-foreground: #f1f5f9;
+  --primary: #8b5cf6;
+  --primary-foreground: #ffffff;
+  --secondary: #111b2e;
+  --secondary-foreground: #e2e8f0;
+  --muted: #111b2e;
+  --muted-foreground: #94a3b8;
+  --accent: #1d2b44;
+  --accent-foreground: #f1f5f9;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --border: #26354b;
+  --input: #26354b;
+  --ring: #8b5cf6;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-rp-bg: var(--rp-bg);
+  --color-rp-sidebar: var(--rp-sidebar);
+  --color-rp-card: var(--rp-card);
+  --color-rp-card-elevated: var(--rp-card-elevated);
+  --color-rp-border: var(--rp-border);
+  --color-rp-primary: var(--rp-primary);
+  --color-rp-primary-hover: var(--rp-primary-hover);
+  --color-rp-success: var(--rp-success);
+  --color-rp-warning: var(--rp-warning);
+  --color-rp-critical: var(--rp-critical);
+  --color-rp-info: var(--rp-info);
+  --color-rp-text: var(--rp-text);
+  --color-rp-text-secondary: var(--rp-text-secondary);
+  --color-rp-text-muted: var(--rp-text-muted);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+* {
+  border-color: var(--rp-border);
+}
+
+html,
+body {
+  background-color: var(--rp-bg);
+  color: var(--rp-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--rp-bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--rp-border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #354966;
+}

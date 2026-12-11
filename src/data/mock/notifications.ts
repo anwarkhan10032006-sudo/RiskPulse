@@ -1,0 +1,110 @@
+import type { AlertItem } from "@/types/risk";
+
+/**
+ * Synthetic alert feed for offline / hackathon demo fallback.
+ */
+export const SYNTHETIC_ALERTS: AlertItem[] = [
+  {
+    id: "ALT-9001",
+    title: "Impossible travel & high-value wire attempt",
+    description:
+      "Customer CUST-1042 initiated a $14,500 cross-border transfer from a new device 18 minutes after a domestic session.",
+    severity: "critical",
+    status: "unread",
+    customerId: "CUST-1042",
+    customerName: "Aarav Mehta",
+    investigationId: "CASE-401",
+    createdAt: "2026-12-11T13:43:00Z",
+    sourceModule: "fraud-intelligence",
+    indicators: ["Impossible Travel", "New Device ASN", "Velocity Spike"],
+    isSynthetic: true,
+  },
+  {
+    id: "ALT-9002",
+    title: "Anonymized exit relay & liveness retry cluster",
+    description:
+      "Session for CUST-1178 routed through an anonymizing node alongside repeated KYC liveness frame retries.",
+    severity: "critical",
+    status: "investigating",
+    customerId: "CUST-1178",
+    customerName: "Elena Rostova",
+    investigationId: "CASE-402",
+    createdAt: "2026-12-11T11:50:00Z",
+    sourceModule: "customer-intelligence",
+    indicators: ["Tor Exit Node", "Liveness Retry Burst", "Split Transfers"],
+    isSynthetic: true,
+  },
+  {
+    id: "ALT-9003",
+    title: "Shared emulator fingerprint across multiple profiles",
+    description:
+      "Device telemetry on CUST-1089 matched a previously flagged onboarding device signature.",
+    severity: "high",
+    status: "unread",
+    customerId: "CUST-1089",
+    customerName: "Priya Nair",
+    investigationId: "CASE-403",
+    createdAt: "2026-12-11T13:20:00Z",
+    sourceModule: "customer-intelligence",
+    indicators: ["Emulator Telemetry", "Cross-Account Device Hash"],
+    isSynthetic: true,
+  },
+  {
+    id: "ALT-9004",
+    title: "Automated session timing & token refresh loop",
+    description:
+      "Headless browser signature detected on CUST-1290 with repetitive API requests.",
+    severity: "high",
+    status: "acknowledged",
+    customerId: "CUST-1290",
+    customerName: "Ananya Sharma",
+    investigationId: "CASE-398",
+    createdAt: "2026-12-10T21:42:00Z",
+    sourceModule: "core",
+    indicators: ["Headless Signature", "Token Refresh Spike"],
+    isSynthetic: true,
+  },
+  {
+    id: "ALT-9005",
+    title: "Off-hours digital asset gateway transfer",
+    description:
+      "CUST-1124 executed a first-time merchant category payment outside usual operating hours.",
+    severity: "medium",
+    status: "unread",
+    customerId: "CUST-1124",
+    customerName: "Rohan Kapoor",
+    investigationId: "CASE-404",
+    createdAt: "2026-12-11T12:07:00Z",
+    sourceModule: "fraud-intelligence",
+    indicators: ["Off-Hours Activity", "New Merchant Category"],
+    isSynthetic: true,
+  },
+  {
+    id: "ALT-9006",
+    title: "Unannounced cross-currency POS authorization",
+    description:
+      "Card-present purchase in SGD detected for CUST-1255 without prior travel advisory.",
+    severity: "medium",
+    status: "resolved",
+    customerId: "CUST-1255",
+    customerName: "Marcus Chen",
+    createdAt: "2026-12-11T09:18:00Z",
+    sourceModule: "core",
+    indicators: ["Cross-Currency POS"],
+    isSynthetic: true,
+  },
+  {
+    id: "ALT-9007",
+    title: "Routine baseline verification completed",
+    description:
+      "Periodic behavioural integrity check for CUST-1203 completed with low risk variance.",
+    severity: "low",
+    status: "resolved",
+    customerId: "CUST-1203",
+    customerName: "Vikram Deshmukh",
+    createdAt: "2026-12-11T08:05:00Z",
+    sourceModule: "customer-intelligence",
+    indicators: ["Hardware Key Match"],
+    isSynthetic: true,
+  },
+];

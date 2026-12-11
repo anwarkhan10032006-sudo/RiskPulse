@@ -1,0 +1,105 @@
+import type { UserRole } from "@/types/auth";
+import type { NavigationItem } from "@/types/navigation";
+
+export const NAVIGATION_ITEMS: NavigationItem[] = [
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    href: "/dashboard",
+    icon: "layout-dashboard",
+    section: "core",
+    owner: "person-1",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    description: "Fraud risk overview and monitoring metrics",
+  },
+  {
+    id: "customers",
+    label: "Customers",
+    href: "/customers",
+    icon: "users",
+    section: "core",
+    owner: "person-1",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    description: "Monitored customer directory and risk indicators",
+  },
+  {
+    id: "notifications",
+    label: "Notifications",
+    href: "/notifications",
+    icon: "bell",
+    section: "core",
+    owner: "person-1",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    description: "Prioritized alerts and risk notifications",
+  },
+  {
+    id: "reports",
+    label: "Reports & Analytics",
+    href: "/reports",
+    icon: "bar-chart-3",
+    section: "core",
+    owner: "person-1",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    description: "Risk distribution, trends, and compliance exports",
+  },
+  {
+    id: "customer-intelligence",
+    label: "Customer Intelligence",
+    href: "/customer-intelligence",
+    icon: "fingerprint",
+    section: "modules",
+    owner: "person-3",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    badgeText: "P3",
+    description: "Onboarding, liveness, device security & behavioural signals",
+  },
+  {
+    id: "fraud-intelligence",
+    label: "Fraud Investigation",
+    href: "/fraud-intelligence",
+    icon: "network",
+    section: "modules",
+    owner: "person-4",
+    allowedRoles: ["Admin", "Investigator"],
+    badgeText: "P4",
+    description: "Transaction monitoring, network linkage, replay & AI copilot",
+  },
+  {
+    id: "profile",
+    label: "User Profile",
+    href: "/profile",
+    icon: "user-circle",
+    section: "account",
+    owner: "person-1",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    description: "Profile details and session overview",
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    href: "/settings",
+    icon: "settings",
+    section: "account",
+    owner: "person-1",
+    allowedRoles: ["Admin", "Investigator", "Analyst"],
+    description: "Notification and workspace preferences",
+  },
+];
+
+export const ROUTE_TITLES: Record<string, string> = {
+  "/dashboard": "Main Dashboard",
+  "/customers": "Customer Overview",
+  "/notifications": "Notifications Centre",
+  "/reports": "Reports & Analytics",
+  "/customer-intelligence": "Customer Intelligence & Security",
+  "/fraud-intelligence": "Fraud Intelligence & Investigation",
+  "/profile": "User Profile",
+  "/settings": "Settings",
+  "/login": "Sign In",
+  "/register": "Create Account",
+  "/forgot-password": "Reset Password",
+};
+
+export function getNavigationForRole(role: UserRole): NavigationItem[] {
+  return NAVIGATION_ITEMS.filter((item) => item.allowedRoles.includes(role));
+}
