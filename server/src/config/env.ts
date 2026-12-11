@@ -18,7 +18,7 @@ const envSchema = z.object({
     ? z.string().min(32, 'JWT_SECRET must be at least 32 characters in production')
     : z.string().min(1).default('riskpulse-dev-secret-change-in-production'),
   JWT_EXPIRES_IN: z.string().min(1).default('1d'),
-  CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
+  CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -34,6 +34,6 @@ if (!parsed.success) {
 export const env = {
   ...parsed.data,
   corsOrigins: parsed.data.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean),
 };

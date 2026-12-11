@@ -35,6 +35,7 @@ async function main(): Promise<void> {
       where: { email: 'admin@riskpulse.io' },
       update: {
         name: 'Demo Admin [SYNTHETIC DEMO]',
+        passwordHash,
         role: Role.ADMIN,
         isActive: true,
       },
@@ -50,6 +51,7 @@ async function main(): Promise<void> {
       where: { email: 'investigator@riskpulse.io' },
       update: {
         name: 'Demo Investigator [SYNTHETIC DEMO]',
+        passwordHash,
         role: Role.INVESTIGATOR,
         isActive: true,
       },
@@ -65,6 +67,7 @@ async function main(): Promise<void> {
       where: { email: 'analyst@riskpulse.io' },
       update: {
         name: 'Demo Analyst [SYNTHETIC DEMO]',
+        passwordHash,
         role: Role.ANALYST,
         isActive: true,
       },
