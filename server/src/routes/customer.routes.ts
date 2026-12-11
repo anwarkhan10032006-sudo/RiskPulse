@@ -8,8 +8,10 @@ import {
   createBeneficiarySchema,
   createCustomerSchema,
   customerIdParamSchema,
+  enrollReferenceFaceSchema,
   listCustomersSchema,
   updateCustomerSchema,
+  verifyCustomerIdentitySchema,
 } from '../validators/customer.validator';
 import { customerTransactionsSchema } from '../validators/transaction.validator';
 
@@ -49,6 +51,18 @@ router.post(
   '/:id/beneficiaries',
   validate(createBeneficiarySchema),
   customerController.addBeneficiary
+);
+router.post(
+  '/:id/reference-face',
+  authorize(Role.ADMIN, Role.INVESTIGATOR),
+  validate(enrollReferenceFaceSchema),
+  customerController.enrollReferenceFace
+);
+router.post(
+  '/:id/verify-identity',
+  authorize(Role.ADMIN, Role.INVESTIGATOR),
+  validate(verifyCustomerIdentitySchema),
+  customerController.verifyCustomerIdentity
 );
 
 export default router;

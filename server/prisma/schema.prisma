@@ -87,18 +87,26 @@ model User {
 }
 
 model Customer {
-  id           String    @id @default(cuid())
-  externalId   String    @unique
-  fullName     String
-  email        String    @unique
-  phone        String
-  kycStatus    KycStatus @default(PENDING)
-  riskScore    Float     @default(0)
-  riskLevel    RiskLevel @default(LOW)
-  isFlagged    Boolean   @default(false)
-  isSimulation Boolean   @default(false)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                      String    @id @default(cuid())
+  externalId              String    @unique
+  fullName                String
+  email                   String    @unique
+  phone                   String
+  kycStatus               KycStatus @default(PENDING)
+  referenceFaceImage      String?
+  faceDetectionStatus     String    @default("NOT_AVAILABLE")
+  faceMatchStatus         String    @default("NOT_AVAILABLE")
+  faceMatchScore          Float?
+  livenessStatus          String    @default("NOT_AVAILABLE")
+  verificationSummary     String?
+  verificationDetailsJson Json?
+  lastVerifiedAt          DateTime?
+  riskScore               Float     @default(0)
+  riskLevel               RiskLevel @default(LOW)
+  isFlagged               Boolean   @default(false)
+  isSimulation            Boolean   @default(false)
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
 
   profile             CustomerProfile?
   beneficiaries       Beneficiary[]

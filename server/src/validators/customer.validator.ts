@@ -73,9 +73,40 @@ export const createBeneficiarySchema = {
   }),
 };
 
+export const enrollReferenceFaceSchema = {
+  params: customerIdParamSchema.params,
+  body: z.object({
+    imageDataUrl: z
+      .string()
+      .trim()
+      .min(30, 'Reference face image data URL is required')
+      .max(3_500_000, 'Image payload is too large'),
+  }),
+};
+
+export const verifyCustomerIdentitySchema = {
+  params: customerIdParamSchema.params,
+  body: z.object({
+    probeImage: z
+      .string()
+      .trim()
+      .min(30, 'Verification image data URL is required')
+      .max(3_500_000, 'Image payload is too large'),
+    captureMode: z
+      .enum(['LIVE_CAMERA', 'UPLOADED_PHOTO'])
+      .default('UPLOADED_PHOTO'),
+  }),
+};
+
 export type CreateCustomerInput = z.infer<typeof createCustomerSchema.body>;
 export type ListCustomersQuery = z.infer<typeof listCustomersSchema.query>;
 export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema.body>;
 export type CreateBeneficiaryInput = z.infer<
   typeof createBeneficiarySchema.body
+>;
+export type EnrollReferenceFaceInput = z.infer<
+  typeof enrollReferenceFaceSchema.body
+>;
+export type VerifyCustomerIdentityInput = z.infer<
+  typeof verifyCustomerIdentitySchema.body
 >;

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import zlib from 'zlib';
 import bcrypt from 'bcryptjs';
 import {
   AlertStatus,
@@ -14,6 +15,121 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const prisma = new PrismaClient();
+
+const VERIFICATION_DISCLAIMER =
+  'AI facial comparison and passive single-frame presentation cues are probabilistic investigative indicators—not active 3D challenge-response liveness and never standalone legal proof of identity.';
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k += 1) {
+      c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+/**
+ * Generates a lightweight, valid 96x96 RGB PNG portrait placeholder data URI
+ * so seeded customers carry real image/png reference thumbnails in PostgreSQL.
+ */
+function buildSeedReferencePortraitPng(
+  bgRgb: [number, number, number],
+  skinRgb: [number, number, number],
+  shirtRgb: [number, number, number]
+): string {
+  const width = 96;
+  const height = 96;
+  const stride = width * 3 + 1;
+  const raw = Buffer.alloc(stride * height);
+
+  for (let y = 0; y < height; y += 1) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0; // filter: None
+    for (let x = 0; x < width; x += 1) {
+      let r = bgRgb[0];
+      let g = bgRgb[1];
+      let b = bgRgb[2];
+
+      // Shoulders / torso ellipse
+      const sx = (x - 48) / 34;
+      const sy = (y - 94) / 30;
+      if (sx * sx + sy * sy <= 1) {
+        [r, g, b] = shirtRgb;
+      }
+
+      // Neck
+      if (x >= 41 && x <= 55 && y >= 54 && y <= 70) {
+        [r, g, b] = skinRgb;
+      }
+
+      // Head oval
+      const hx = (x - 48) / 19;
+      const hy = (y - 38) / 23;
+      if (hx * hx + hy * hy <= 1) {
+        [r, g, b] = skinRgb;
+        // Subtle eyes
+        const leftEye = (x - 41) ** 2 + (y - 36) ** 2 <= 4;
+        const rightEye = (x - 55) ** 2 + (y - 36) ** 2 <= 4;
+        if (leftEye || rightEye) {
+          r = 38;
+          g = 34;
+          b = 32;
+        }
+        // Subtle mouth
+        if (y >= 48 && y <= 49 && x >= 43 && x <= 53) {
+          r = 148;
+          g = 90;
+          b = 82;
+        }
+      }
+
+      // Hair cap
+      const hairX = (x - 48) / 20;
+      const hairY = (y - 25) / 14;
+      if (hairX * hairX + hairY * hairY <= 1 && y < 31) {
+        r = 36;
+        g = 32;
+        b = 30;
+      }
+
+      const idx = rowStart + 1 + x * 3;
+      raw[idx] = r;
+      raw[idx + 1] = g;
+      raw[idx + 2] = b;
+    }
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const compressed = zlib.deflateSync(raw);
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const png = Buffer.concat([
+    signature,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', compressed),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+
+  return `data:image/png;base64,${png.toString('base64')}`;
+}
 
 async function main(): Promise<void> {
   console.log('🧹 Purging all existing records from Neon PostgreSQL...');
@@ -96,6 +212,11 @@ async function main(): Promise<void> {
   });
 
   // 2. Seed Exactly 5 Customers (1 Low, 2 Medium, 1 High, 1 Critical)
+  //    with realistic enrolled reference faces and varied verification states:
+  //    - CUST-001: Verified (reference face + live camera match & liveness verified)
+  //    - CUST-002 & CUST-003: Enrolled reference faces awaiting live verification
+  //    - CUST-004: Review required (static upload + partial match discrepancy)
+  //    - CUST-005: Failed (low facial consistency + screen-replay cues matching critical alert)
   const c1 = await prisma.customer.create({
     data: {
       externalId: 'CUST-001',
@@ -103,6 +224,29 @@ async function main(): Promise<void> {
       email: 'ananya.iyer@fintech.in',
       phone: '+919845010001',
       kycStatus: KycStatus.VERIFIED,
+      referenceFaceImage: buildSeedReferencePortraitPng(
+        [232, 238, 246],
+        [222, 179, 148],
+        [45, 92, 128]
+      ),
+      faceDetectionStatus: 'VERIFIED',
+      faceMatchStatus: 'VERIFIED',
+      faceMatchScore: 95,
+      livenessStatus: 'VERIFIED',
+      verificationSummary:
+        'Single-frame live camera check matched the enrolled reference photo (95/100) with natural lighting and no presentation anomalies.',
+      verificationDetailsJson: {
+        captureMode: 'LIVE_CAMERA',
+        failedChecks: [],
+        inconclusiveChecks: [],
+        lightingNotes: 'Even frontal indoor lighting with clear facial detail.',
+        occlusionNotes: 'No glasses, mask, or framing obstruction observed.',
+        passiveCueNotes: 'Natural skin texture and background depth; no screen glare or printed border cues.',
+        disclaimer: VERIFICATION_DISCLAIMER,
+        modelUsed: 'gemini-2.5-flash',
+        evaluatedAt: daysAgo(5).toISOString(),
+      },
+      lastVerifiedAt: daysAgo(5),
       riskScore: 12,
       riskLevel: RiskLevel.LOW,
       isFlagged: false,
@@ -127,6 +271,31 @@ async function main(): Promise<void> {
       email: 'rohan.kulkarni@fintech.in',
       phone: '+919820010002',
       kycStatus: KycStatus.VERIFIED,
+      referenceFaceImage: buildSeedReferencePortraitPng(
+        [236, 241, 235],
+        [208, 162, 130],
+        [63, 102, 82]
+      ),
+      faceDetectionStatus: 'VERIFIED',
+      faceMatchStatus: 'NOT_AVAILABLE',
+      faceMatchScore: null,
+      livenessStatus: 'NOT_AVAILABLE',
+      verificationSummary:
+        'Reference face enrolled during onboarding. Live face matching and liveness check have not yet been executed.',
+      verificationDetailsJson: {
+        captureMode: 'ENROLLMENT',
+        failedChecks: [],
+        inconclusiveChecks: [
+          'Reference face enrolled; run a live verification check to complete face matching and liveness assessment.',
+        ],
+        lightingNotes: 'Clear frontal onboarding photograph.',
+        occlusionNotes: 'Unobstructed face.',
+        passiveCueNotes: null,
+        disclaimer: VERIFICATION_DISCLAIMER,
+        modelUsed: 'gemini-2.5-flash',
+        evaluatedAt: daysAgo(12).toISOString(),
+      },
+      lastVerifiedAt: null,
       riskScore: 42,
       riskLevel: RiskLevel.MEDIUM,
       isFlagged: false,
@@ -150,7 +319,32 @@ async function main(): Promise<void> {
       fullName: 'Neha Sharma',
       email: 'neha.sharma@fintech.in',
       phone: '+919860010003',
-      kycStatus: KycStatus.VERIFIED,
+      kycStatus: KycStatus.PENDING,
+      referenceFaceImage: buildSeedReferencePortraitPng(
+        [244, 237, 231],
+        [226, 186, 155],
+        [156, 86, 56]
+      ),
+      faceDetectionStatus: 'VERIFIED',
+      faceMatchStatus: 'NOT_AVAILABLE',
+      faceMatchScore: null,
+      livenessStatus: 'NOT_AVAILABLE',
+      verificationSummary:
+        'Reference face photo passed enrollment quality check. Customer verification check is pending completion.',
+      verificationDetailsJson: {
+        captureMode: 'ENROLLMENT',
+        failedChecks: [],
+        inconclusiveChecks: [
+          'Reference face enrolled; run a live verification check to complete face matching and liveness assessment.',
+        ],
+        lightingNotes: 'Balanced natural lighting.',
+        occlusionNotes: 'No obstruction detected.',
+        passiveCueNotes: null,
+        disclaimer: VERIFICATION_DISCLAIMER,
+        modelUsed: 'gemini-2.5-flash',
+        evaluatedAt: daysAgo(2).toISOString(),
+      },
+      lastVerifiedAt: null,
       riskScore: 48,
       riskLevel: RiskLevel.MEDIUM,
       isFlagged: false,
@@ -176,6 +370,32 @@ async function main(): Promise<void> {
       email: 'vikram.deshmukh@fintech.in',
       phone: '+919811010004',
       kycStatus: KycStatus.FLAGGED,
+      referenceFaceImage: buildSeedReferencePortraitPng(
+        [242, 238, 228],
+        [196, 150, 118],
+        [124, 78, 44]
+      ),
+      faceDetectionStatus: 'VERIFIED',
+      faceMatchStatus: 'REVIEW_REQUIRED',
+      faceMatchScore: 68,
+      livenessStatus: 'REVIEW_REQUIRED',
+      verificationSummary:
+        'Verification check flagged for manual review (68/100 similarity indicator) due to off-angle lighting and static photo submission prior to the high-value shared-beneficiary transfer.',
+      verificationDetailsJson: {
+        captureMode: 'UPLOADED_PHOTO',
+        failedChecks: [],
+        inconclusiveChecks: [
+          'Facial comparison score (68/100) requires manual investigator review.',
+          'Static photo upload evaluated for passive cues only; live camera capture or out-of-band confirmation is recommended for liveness.',
+        ],
+        lightingNotes: 'Uneven side shadow reduced facial landmark clarity.',
+        occlusionNotes: 'Slight head tilt and eyeglass reflection.',
+        passiveCueNotes: 'No obvious spoofing border, but static upload cannot establish live presence.',
+        disclaimer: VERIFICATION_DISCLAIMER,
+        modelUsed: 'gemini-2.5-flash',
+        evaluatedAt: hoursAgo(2).toISOString(),
+      },
+      lastVerifiedAt: hoursAgo(2),
       riskScore: 74,
       riskLevel: RiskLevel.HIGH,
       isFlagged: true,
@@ -200,7 +420,35 @@ async function main(): Promise<void> {
       fullName: 'Meera Nair',
       email: 'meera.nair@fintech.in',
       phone: '+919847010005',
-      kycStatus: KycStatus.FLAGGED,
+      kycStatus: KycStatus.REJECTED,
+      referenceFaceImage: buildSeedReferencePortraitPng(
+        [245, 233, 234],
+        [214, 170, 140],
+        [142, 48, 58]
+      ),
+      faceDetectionStatus: 'VERIFIED',
+      faceMatchStatus: 'FAILED',
+      faceMatchScore: 29,
+      livenessStatus: 'FAILED',
+      verificationSummary:
+        'Identity verification failed (29/100 similarity indicator) during step-up check following the blocked Frankfurt transfer, with visible screen-glare presentation cues.',
+      verificationDetailsJson: {
+        captureMode: 'LIVE_CAMERA',
+        failedChecks: [
+          'Facial comparison score (29/100) indicates low visual consistency with the enrolled reference photo.',
+          'Passive presentation check detected screen-glare and moiré replay artifacts consistent with a photo shown on a display.',
+        ],
+        inconclusiveChecks: [
+          'Direct out-of-band callback to customer’s registered phone is required to confirm account control.',
+        ],
+        lightingNotes: 'Harsh rectangular backlight glare across upper frame.',
+        occlusionNotes: 'No mask, but screen reflection obscured eye region.',
+        passiveCueNotes: 'Detected display moiré pattern and reflective edge consistent with screen replay.',
+        disclaimer: VERIFICATION_DISCLAIMER,
+        modelUsed: 'gemini-2.5-flash',
+        evaluatedAt: minsAgo(18).toISOString(),
+      },
+      lastVerifiedAt: minsAgo(18),
       riskScore: 94,
       riskLevel: RiskLevel.CRITICAL,
       isFlagged: true,

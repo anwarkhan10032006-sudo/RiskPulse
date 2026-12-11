@@ -12,6 +12,7 @@ import {
   Network,
   Plus,
   Search,
+  Upload,
 } from "lucide-react";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
@@ -70,6 +71,9 @@ function CustomersContent() {
     country: "India",
     averageTransactionAmount: "5000",
   });
+  const [newReferenceFace, setNewReferenceFace] = React.useState<string | null>(
+    null,
+  );
 
   const [searchOverride, setSearchOverride] = React.useState<{
     base: string;
@@ -127,6 +131,29 @@ function CustomersContent() {
     };
   }, []);
 
+  async function handleNewFaceFileChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    setCreateError(null);
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setCreateError("Reference photo must be JPEG, PNG, or WebP.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setCreateError("Reference photo must be 2 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setNewReferenceFace(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function handleCreateCustomer(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCreateError(null);
@@ -137,20 +164,38 @@ function CustomersContent() {
     setCreating(true);
     try {
       const externalId = `CUST-${Date.now().toString().slice(-6)}`;
-      await apiClient.post("/customers", {
-        externalId,
-        fullName: newCustomer.fullName.trim(),
-        email: newCustomer.email.trim(),
-        phone: newCustomer.phone.trim(),
-        kycStatus: "VERIFIED",
-        profile: {
-          city: newCustomer.city.trim() || "Bengaluru",
-          country: newCustomer.country.trim() || "India",
-          averageTransactionAmount: Number(newCustomer.averageTransactionAmount) || 5000,
-          expectedMonthlyVolume: (Number(newCustomer.averageTransactionAmount) || 5000) * 10,
-          preferredCurrency: "INR",
+      const createdRes = await apiClient.post<{ customer: { id: string } }>(
+        "/customers",
+        {
+          externalId,
+          fullName: newCustomer.fullName.trim(),
+          email: newCustomer.email.trim(),
+          phone: newCustomer.phone.trim(),
+          kycStatus: "PENDING",
+          profile: {
+            city: newCustomer.city.trim() || "Bengaluru",
+            country: newCustomer.country.trim() || "India",
+            averageTransactionAmount:
+              Number(newCustomer.averageTransactionAmount) || 5000,
+            expectedMonthlyVolume:
+              (Number(newCustomer.averageTransactionAmount) || 5000) * 10,
+            preferredCurrency: "INR",
+          },
         },
-      });
+      );
+
+      if (newReferenceFace && createdRes.data.customer?.id && canInvestigate) {
+        try {
+          await apiClient.post(
+            `/customers/${encodeURIComponent(createdRes.data.customer.id)}/reference-face`,
+            { imageDataUrl: newReferenceFace },
+            { timeoutMs: 60000 },
+          );
+        } catch {
+          // Customer record is created; investigator can retry reference enrollment from Customer Intelligence
+        }
+      }
+
       setCreateOpen(false);
       setNewCustomer({
         fullName: "",
@@ -160,6 +205,7 @@ function CustomersContent() {
         country: "India",
         averageTransactionAmount: "5000",
       });
+      setNewReferenceFace(null);
       await loadCustomers();
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : "Unable to add customer.");
@@ -304,6 +350,46 @@ function CustomersContent() {
                 />
               </div>
             </div>
+            {canInvestigate ? (
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-rp-text">
+                  Reference Face Photo (Optional)
+                </label>
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rp-border bg-rp-bg px-3 py-1.5 text-xs font-medium text-rp-text hover:opacity-85">
+                    <Upload className="h-3.5 w-3.5 text-rp-primary" />
+                    <span>{newReferenceFace ? "Change Photo" : "Upload Photo"}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      onChange={(e) => void handleNewFaceFileChange(e)}
+                    />
+                  </label>
+                  {newReferenceFace ? (
+                    <div className="flex items-center gap-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={newReferenceFace}
+                        alt="Reference preview"
+                        className="h-9 w-9 rounded-md border border-rp-border object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setNewReferenceFace(null)}
+                        className="text-xs text-rp-text-secondary underline cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-rp-text-secondary">
+                      JPEG, PNG, or WebP up to 2 MB
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : null}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
                 Cancel

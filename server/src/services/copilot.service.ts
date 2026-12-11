@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import path from 'path';
+import dotenv from 'dotenv';
 import { GoogleGenAI, type Content, type Part } from '@google/genai';
 import { Role } from '@prisma/client';
 import { env } from '../config/env';
@@ -181,7 +183,18 @@ export async function runGeminiCopilotQuery(
   actorUser: { id: string; role: Role },
   ipAddress?: string
 ): Promise<CopilotQueryResult> {
-  const apiKey = (process.env.GEMINI_API_KEY ?? env.GEMINI_API_KEY ?? '').trim();
+  if (process.env.NODE_ENV !== 'production') {
+    dotenv.config({
+      path: path.resolve(__dirname, '../../.env'),
+      override: true,
+    });
+  }
+
+  const apiKey = (
+    process.env.GEMINI_API_KEY?.trim() ||
+    env.GEMINI_API_KEY?.trim() ||
+    ''
+  );
   if (!apiKey) {
     throw new ApiError(
       503,
@@ -211,9 +224,21 @@ export async function runGeminiCopilotQuery(
 
   const ai = new GoogleGenAI({ apiKey });
   const DEFAULT_MODEL = 'gemini-2.5-flash';
-  let activeModel =
-    (process.env.GEMINI_MODEL ?? env.GEMINI_MODEL ?? DEFAULT_MODEL).trim() ||
+  const configuredModel =
+    process.env.GEMINI_MODEL?.trim() ||
+    env.GEMINI_MODEL?.trim() ||
     DEFAULT_MODEL;
+  const candidateModels = Array.from(
+    new Set([
+      configuredModel,
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-3.5-flash',
+      'gemini-4-hydrogen',
+    ])
+  );
+  let activeModelIndex = 0;
+  let activeModel = candidateModels[0];
   const toolsUsed = new Set<string>();
   const referencesMap = new Map<string, CopilotReference>();
   let totalToolCalls = 0;
@@ -222,29 +247,13 @@ export async function runGeminiCopilotQuery(
   let finalText = '';
 
   const callGenerateContent = async () => {
-    try {
-      return await withTimeout(
-        ai.models.generateContent({
-          model: activeModel,
-          contents,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            temperature: 0.2,
-            tools: [{ functionDeclarations: COPILOT_FUNCTION_DECLARATIONS }],
-          },
-        }),
-        GEMINI_TIMEOUT_MS
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (
-        activeModel !== DEFAULT_MODEL &&
-        /not found|404|unsupported model/i.test(msg)
-      ) {
-        activeModel = DEFAULT_MODEL;
-        return await withTimeout(
+    let lastErr: unknown;
+    for (let idx = activeModelIndex; idx < candidateModels.length; idx += 1) {
+      const candidate = candidateModels[idx];
+      try {
+        const res = await withTimeout(
           ai.models.generateContent({
-            model: activeModel,
+            model: candidate,
             contents,
             config: {
               systemInstruction: SYSTEM_INSTRUCTION,
@@ -254,9 +263,26 @@ export async function runGeminiCopilotQuery(
           }),
           GEMINI_TIMEOUT_MS
         );
+        activeModelIndex = idx;
+        activeModel = candidate;
+        return res;
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const isRetriableModelIssue =
+          /not found|404|unsupported model|503|unavailable|overloaded|high demand|500|internal/i.test(
+            msg
+          );
+        if (isRetriableModelIssue && idx + 1 < candidateModels.length) {
+          console.warn(
+            `[Copilot] Model "${candidate}" unavailable (${msg.slice(0, 140)}); trying "${candidateModels[idx + 1]}".`
+          );
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
+    throw lastErr;
   };
 
   try {

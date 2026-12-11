@@ -110,7 +110,10 @@ export async function listCustomers(query: ListCustomersQuery) {
   ]);
 
   return {
-    items,
+    items: items.map(({ referenceFaceImage, ...rest }) => ({
+      ...rest,
+      hasReferenceFace: Boolean(referenceFaceImage),
+    })),
     pagination: {
       page,
       limit,
@@ -142,7 +145,10 @@ export async function getCustomerById(id: string) {
     throw new ApiError(404, 'Customer not found');
   }
 
-  return customer;
+  return {
+    ...customer,
+    hasReferenceFace: Boolean(customer.referenceFaceImage),
+  };
 }
 
 export async function updateCustomer(

@@ -78,12 +78,41 @@ export function RiskAssessmentSection({ bundle }: RiskAssessmentSectionProps) {
       `${alerts.length} alert record(s) associated with this account.`,
     );
   }
+  const hasRefFace = Boolean(
+    customer.referenceFaceImage || customer.hasReferenceFace,
+  );
+  const faceMatchStatus = (customer.faceMatchStatus ?? "NOT_AVAILABLE").toUpperCase();
+  const livenessStatus = (customer.livenessStatus ?? "NOT_AVAILABLE").toUpperCase();
+  if (faceMatchStatus !== "NOT_AVAILABLE") {
+    const scorePart =
+      typeof customer.faceMatchScore === "number"
+        ? ` (${Math.round(customer.faceMatchScore)}/100 indicator)`
+        : "";
+    supportingEvidence.push(
+      `Identity & face match status: ${faceMatchStatus.replace(/_/g, " ").toLowerCase()}${scorePart}; liveness: ${livenessStatus.replace(/_/g, " ").toLowerCase()}.`,
+    );
+  } else if (hasRefFace) {
+    supportingEvidence.push(
+      "Reference face photo is enrolled on the customer profile.",
+    );
+  }
 
   // Missing evidence gaps (transparent investigative framing)
   const missingEvidence: string[] = [];
-  missingEvidence.push(
-    "Server-verified facial matching and liveness checks are not available.",
-  );
+  if (!hasRefFace) {
+    missingEvidence.push(
+      "No customer reference face photo has been enrolled for visual comparison.",
+    );
+  } else if (faceMatchStatus === "NOT_AVAILABLE") {
+    missingEvidence.push(
+      "Live face matching and presentation check have not yet been executed against the enrolled reference photo.",
+    );
+  }
+  if (livenessStatus === "REVIEW_REQUIRED") {
+    missingEvidence.push(
+      "Liveness check requires live camera capture or out-of-band confirmation (static photo or inconclusive cues).",
+    );
+  }
   if (!behaviourAnalysis.hasBaseline) {
     missingEvidence.push(
       "Insufficient historical behavioural events to build a full baseline.",

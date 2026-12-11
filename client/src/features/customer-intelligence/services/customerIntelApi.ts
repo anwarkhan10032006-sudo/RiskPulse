@@ -12,6 +12,7 @@ import type {
   CustomerFullRecord,
   CustomerIntelligenceBundle,
   CustomerListItem,
+  CustomerVerificationDetails,
   DeviceActivitySummary,
   SimpleRiskTier,
 } from "../types";
@@ -158,6 +159,77 @@ export async function fetchCustomerIntelligenceBundle(
   };
 }
 
+export async function enrollCustomerReferenceFace(
+  customerId: string,
+  imageDataUrl: string,
+): Promise<{
+  enrolled: boolean;
+  customer: CustomerFullRecord;
+  analysis: {
+    faceDetected: boolean;
+    faceCount: number;
+    isClearAndUnobstructed: boolean;
+    faceDetectionStatus: string;
+    summary: string | null;
+    details: CustomerVerificationDetails;
+  };
+}> {
+  const res = await apiClient.post<{
+    enrolled: boolean;
+    customer: CustomerFullRecord;
+    analysis: {
+      faceDetected: boolean;
+      faceCount: number;
+      isClearAndUnobstructed: boolean;
+      faceDetectionStatus: string;
+      summary: string | null;
+      details: CustomerVerificationDetails;
+    };
+  }>(
+    `/customers/${encodeURIComponent(customerId)}/reference-face`,
+    { imageDataUrl },
+    { timeoutMs: 60000 },
+  );
+  return res.data;
+}
+
+export async function verifyCustomerIdentityRemote(
+  customerId: string,
+  probeImage: string,
+  captureMode: "LIVE_CAMERA" | "UPLOADED_PHOTO",
+): Promise<{
+  customer: CustomerFullRecord;
+  verification: {
+    kycStatus: string;
+    faceDetectionStatus: string;
+    faceMatchStatus: string;
+    faceMatchScore: number | null;
+    livenessStatus: string;
+    summary: string;
+    details: CustomerVerificationDetails;
+    lastVerifiedAt: string;
+  };
+}> {
+  const res = await apiClient.post<{
+    customer: CustomerFullRecord;
+    verification: {
+      kycStatus: string;
+      faceDetectionStatus: string;
+      faceMatchStatus: string;
+      faceMatchScore: number | null;
+      livenessStatus: string;
+      summary: string;
+      details: CustomerVerificationDetails;
+      lastVerifiedAt: string;
+    };
+  }>(
+    `/customers/${encodeURIComponent(customerId)}/verify-identity`,
+    { probeImage, captureMode },
+    { timeoutMs: 60000 },
+  );
+  return res.data;
+}
+
 export type CustomerIntelligenceSignalSummary = CustomerIntelligenceContract & {
   explainableIndicators: RiskIndicator[];
 };
@@ -231,11 +303,21 @@ export async function getCustomerIntelligenceSignalSummary(
       });
     }
 
+    const mapContractStatus = (
+      raw?: string | null,
+    ): "verified" | "review_required" | "failed" | "not_available" => {
+      const upper = (raw ?? "").toUpperCase();
+      if (upper === "VERIFIED") return "verified";
+      if (upper === "FAILED") return "failed";
+      if (upper === "REVIEW_REQUIRED") return "review_required";
+      return "not_available";
+    };
+
     return {
       customerId: customer.id,
       onboardingStatus: customer.kycStatus.toLowerCase(),
-      faceVerificationStatus: "not_available",
-      livenessCheckStatus: "not_available",
+      faceVerificationStatus: mapContractStatus(customer.faceMatchStatus),
+      livenessCheckStatus: mapContractStatus(customer.livenessStatus),
       deviceTrustLevel: hasActiveSignature
         ? "cryptographic_bound"
         : hasTrustedDevice

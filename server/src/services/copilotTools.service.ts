@@ -28,7 +28,7 @@ export const COPILOT_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'get_customer_profile',
     description:
-      'Search or fetch a RiskPulse customer profile by customer ID, external ID (e.g. CUST-004), full name, or email. If query is omitted, lists the top monitored customers ordered by risk score.',
+      'Search or fetch a RiskPulse customer profile by customer ID, external ID (e.g. CUST-004), full name, or email, including KYC status, face enrollment/detection/matching/liveness verification status, and risk summary. If query is omitted, lists the top monitored customers ordered by risk score.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -263,6 +263,16 @@ export async function executeCopilotTool(
               externalId: c.externalId,
               fullName: c.fullName,
               kycStatus: c.kycStatus,
+              hasReferenceFace: Boolean(c.referenceFaceImage),
+              faceDetectionStatus: c.faceDetectionStatus,
+              faceMatchStatus: c.faceMatchStatus,
+              faceMatchScore:
+                typeof c.faceMatchScore === 'number'
+                  ? Math.round(c.faceMatchScore)
+                  : null,
+              livenessStatus: c.livenessStatus,
+              verificationSummary: c.verificationSummary ?? null,
+              lastVerifiedAt: c.lastVerifiedAt?.toISOString() ?? null,
               riskScore: Math.round(c.riskScore),
               riskLevel: c.riskLevel,
               isFlagged: c.isFlagged,
@@ -294,6 +304,17 @@ export async function executeCopilotTool(
         take: 3,
       });
 
+      const verificationDetails =
+        customer.verificationDetailsJson &&
+        typeof customer.verificationDetailsJson === 'object' &&
+        !Array.isArray(customer.verificationDetailsJson)
+          ? (customer.verificationDetailsJson as {
+              captureMode?: string;
+              failedChecks?: string[];
+              inconclusiveChecks?: string[];
+            })
+          : null;
+
       return {
         foundRecords: true,
         references: [
@@ -313,6 +334,27 @@ export async function executeCopilotTool(
             fullName: customer.fullName,
             email: customer.email,
             kycStatus: customer.kycStatus,
+            identityVerification: {
+              hasReferenceFace: Boolean(customer.referenceFaceImage),
+              faceDetectionStatus: customer.faceDetectionStatus,
+              faceMatchStatus: customer.faceMatchStatus,
+              faceMatchScore:
+                typeof customer.faceMatchScore === 'number'
+                  ? Math.round(customer.faceMatchScore)
+                  : null,
+              livenessStatus: customer.livenessStatus,
+              verificationSummary: customer.verificationSummary ?? null,
+              lastVerifiedAt: customer.lastVerifiedAt?.toISOString() ?? null,
+              captureMode: verificationDetails?.captureMode ?? null,
+              failedChecks: Array.isArray(verificationDetails?.failedChecks)
+                ? verificationDetails.failedChecks
+                : [],
+              inconclusiveChecks: Array.isArray(
+                verificationDetails?.inconclusiveChecks
+              )
+                ? verificationDetails.inconclusiveChecks
+                : [],
+            },
             riskScore: Math.round(customer.riskScore),
             riskLevel: customer.riskLevel,
             isFlagged: customer.isFlagged,

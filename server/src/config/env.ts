@@ -2,10 +2,13 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
-dotenv.config();
-
 const isProduction = process.env.NODE_ENV === 'production';
+
+dotenv.config({
+  path: path.resolve(__dirname, '../../.env'),
+  override: !isProduction,
+});
+dotenv.config();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),

@@ -390,7 +390,10 @@ export function CustomerIntelligenceWorkspace() {
 
             {activeTab === "overview" ? <OverviewSection bundle={bundle} /> : null}
             {activeTab === "identity" ? (
-              <IdentityVerificationSection bundle={bundle} />
+              <IdentityVerificationSection
+                bundle={bundle}
+                onVerificationUpdated={() => setRefreshTick((n) => n + 1)}
+              />
             ) : null}
             {activeTab === "devices" ? (
               <DeviceSecuritySection bundle={bundle} />

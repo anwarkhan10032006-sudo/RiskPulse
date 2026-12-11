@@ -182,6 +182,18 @@ export interface BackendActivityTimelineItem {
   data: Record<string, unknown>;
 }
 
+export interface CustomerVerificationDetails {
+  captureMode?: "LIVE_CAMERA" | "UPLOADED_PHOTO" | "ENROLLMENT" | string;
+  failedChecks?: string[];
+  inconclusiveChecks?: string[];
+  lightingNotes?: string | null;
+  occlusionNotes?: string | null;
+  passiveCueNotes?: string | null;
+  disclaimer?: string | null;
+  modelUsed?: string | null;
+  evaluatedAt?: string | null;
+}
+
 export interface CustomerListItem {
   id: string;
   externalId: string;
@@ -189,6 +201,13 @@ export interface CustomerListItem {
   email: string;
   phone: string;
   kycStatus: string;
+  hasReferenceFace?: boolean;
+  faceDetectionStatus?: string;
+  faceMatchStatus?: string;
+  faceMatchScore?: number | null;
+  livenessStatus?: string;
+  verificationSummary?: string | null;
+  lastVerifiedAt?: string | null;
   riskScore: number;
   riskLevel: string;
   isFlagged: boolean;
@@ -197,6 +216,8 @@ export interface CustomerListItem {
 }
 
 export interface CustomerFullRecord extends CustomerListItem {
+  referenceFaceImage?: string | null;
+  verificationDetailsJson?: CustomerVerificationDetails | null;
   profile: BackendCustomerProfile | null;
   devices: BackendDevice[];
   beneficiaries: BackendBeneficiary[];
@@ -221,5 +242,5 @@ export interface ImportantFinding {
   explanation: string;
   timestamp: string;
   severity: "Low" | "Medium" | "High";
-  source: "Alert" | "Device" | "Profile" | "Behaviour";
+  source: "Alert" | "Identity" | "Device" | "Profile" | "Behaviour";
 }

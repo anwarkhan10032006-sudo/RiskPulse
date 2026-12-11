@@ -1,10 +1,13 @@
 import { NextFunction, Request, Response } from 'express';
 import * as customerService from '../services/customer.service';
+import * as identityVerificationService from '../services/identityVerification.service';
 import {
   CreateBeneficiaryInput,
   CreateCustomerInput,
+  EnrollReferenceFaceInput,
   ListCustomersQuery,
   UpdateCustomerInput,
+  VerifyCustomerIdentityInput,
 } from '../validators/customer.validator';
 
 function getClientIp(req: Request): string | undefined {
@@ -144,6 +147,55 @@ export async function addBeneficiary(
       success: true,
       message: 'Beneficiary added successfully',
       data: { beneficiary },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function enrollReferenceFace(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const body = req.body as EnrollReferenceFaceInput;
+    const result = await identityVerificationService.enrollReferenceFace(
+      String(req.params.id),
+      body.imageDataUrl,
+      req.user?.id,
+      getClientIp(req)
+    );
+    res.status(200).json({
+      success: true,
+      message: result.enrolled
+        ? 'Reference face photo verified and saved successfully'
+        : 'Reference face photo did not pass quality checks',
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function verifyCustomerIdentity(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const body = req.body as VerifyCustomerIdentityInput;
+    const result = await identityVerificationService.verifyCustomerIdentity(
+      String(req.params.id),
+      body.probeImage,
+      body.captureMode,
+      req.user?.id,
+      getClientIp(req)
+    );
+    res.status(200).json({
+      success: true,
+      message: 'Identity verification check completed',
+      data: result,
     });
   } catch (error) {
     next(error);

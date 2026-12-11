@@ -49,7 +49,41 @@ function deriveTopFindings(bundle: CustomerIntelligenceBundle): ImportantFinding
     });
   }
 
-  // 2. Shared or unrecognised devices
+  // 2. Identity & face verification discrepancies
+  const faceMatchUpper = (bundle.customer.faceMatchStatus ?? "").toUpperCase();
+  const livenessUpper = (bundle.customer.livenessStatus ?? "").toUpperCase();
+  if (
+    faceMatchUpper === "FAILED" ||
+    livenessUpper === "FAILED" ||
+    bundle.customer.kycStatus.toUpperCase() === "REJECTED"
+  ) {
+    findings.push({
+      id: `identity-failed-${bundle.customer.id}`,
+      title: "Identity or face verification check failed",
+      explanation:
+        bundle.customer.verificationSummary ||
+        "Facial comparison or passive presentation checks did not pass and require manual confirmation.",
+      timestamp: bundle.customer.lastVerifiedAt ?? bundle.customer.updatedAt,
+      severity: "High",
+      source: "Identity",
+    });
+  } else if (
+    faceMatchUpper === "REVIEW_REQUIRED" ||
+    livenessUpper === "REVIEW_REQUIRED"
+  ) {
+    findings.push({
+      id: `identity-review-${bundle.customer.id}`,
+      title: "Identity verification requires manual review",
+      explanation:
+        bundle.customer.verificationSummary ||
+        "Facial comparison or liveness check was inconclusive and should be confirmed by an investigator.",
+      timestamp: bundle.customer.lastVerifiedAt ?? bundle.customer.updatedAt,
+      severity: "Medium",
+      source: "Identity",
+    });
+  }
+
+  // 3. Shared or unrecognised devices
   for (const device of bundle.devices) {
     const act = bundle.deviceActivities[device.id];
     if (act?.isSharedDevice) {
