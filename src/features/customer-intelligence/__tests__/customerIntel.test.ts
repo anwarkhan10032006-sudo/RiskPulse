@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import nodeCrypto from "node:crypto";
 import test from "node:test";
 import { evaluateAccountTakeoverRisk } from "@/features/customer-intelligence/services/atoCorrelation";
 import {
@@ -22,7 +23,9 @@ import {
 import {
   LocalSignatureChallengeRegistry,
   generateDeviceEcdsaKeyPair,
+  p1363ToDerBase64,
   signChallengeWithStoredKey,
+  spkiBase64ToPem,
   tamperBase64Signature,
 } from "@/features/customer-intelligence/services/signatureService";
 import { computeStringSha256Hex } from "@/features/customer-intelligence/utils/sha256";
@@ -195,6 +198,17 @@ test("Web Crypto ECDSA P-256 generates non-extractable private key, verifies fre
     signatureBase64: sig,
   });
   assert.equal(okResult.verified, true);
+
+  // Verify DER + PEM conversion matches Node crypto.verify (Person 2 backend format)
+  const pem = spkiBase64ToPem(metadata.publicKeySpkiBase64);
+  const derSigBase64 = p1363ToDerBase64(sig);
+  const nodeVerified = nodeCrypto.verify(
+    "sha256",
+    Buffer.from(challenge.canonicalPayload, "utf8"),
+    nodeCrypto.createPublicKey(pem),
+    Buffer.from(derSigBase64, "base64"),
+  );
+  assert.equal(nodeVerified, true);
 
   // Replay attempt must be rejected
   const replayResult = await registry.verifySignature({

@@ -15,7 +15,7 @@ export const MODULE_INTEGRATION_POINTS: ModuleIntegrationPoint[] = [
       "Real-time Socket.IO alert stream (alert:created, alert:updated)",
     ],
     notes:
-      "Implemented on branch origin/Backend (PostgreSQL + Prisma). Frontend connects via NEXT_PUBLIC_API_BASE_URL and NEXT_PUBLIC_WS_URL.",
+      "Integrated from origin/Backend (PostgreSQL + Prisma). Frontend connects via NEXT_PUBLIC_API_BASE_URL and NEXT_PUBLIC_WS_URL.",
   },
   {
     id: "customer-intelligence",
@@ -23,7 +23,7 @@ export const MODULE_INTEGRATION_POINTS: ModuleIntegrationPoint[] = [
     owner: "Person 3",
     route: "/customer-intelligence",
     featureDirectory: "src/features/customer-intelligence/",
-    status: "contract_ready",
+    status: "integrated",
     expectedApiPrefix: "/api/customers · /api/devices · /api/behaviour",
     capabilities: [
       "Customer onboarding & SHA-256 document verification",
@@ -32,7 +32,7 @@ export const MODULE_INTEGRATION_POINTS: ModuleIntegrationPoint[] = [
       "Behavioural baseline drift & multi-signal ATO correlation",
     ],
     notes:
-      "Implemented on branch origin/Customer-intelligence (commit 2632359). Host route preserves ?customerId= deep links and live backend customer context pending branch merge.",
+      "Merged into Frontend from Customer-intelligence and wired to Person 2's /customers, /devices, and /behaviour endpoints with synthetic fallback for client-only biometrics.",
   },
   {
     id: "fraud-intelligence",
@@ -40,15 +40,15 @@ export const MODULE_INTEGRATION_POINTS: ModuleIntegrationPoint[] = [
     owner: "Person 4",
     route: "/fraud-intelligence",
     featureDirectory: "src/features/transaction-monitoring/ & src/features/investigation/",
-    status: "contract_ready",
-    expectedApiPrefix: "/api/transactions · /api/alerts · /api/network · /api/cases",
+    status: "integrated",
+    expectedApiPrefix: "/api/transactions · /api/cases · /api/network",
     capabilities: [
       "Real-time transaction monitoring & evaluation",
+      "Investigation case management & notes workflow",
       "Cross-account linkage & fraud network graph",
-      "Case management workflow & investigator feedback",
-      "Recommendations & investigation workbench",
+      "Verification recommendations (synthetic fallback pending backend endpoint)",
     ],
     notes:
-      "Implemented on branch origin/Fraud-intelligence (commit 7ff1b0a). Host route preserves ?customerId= and ?investigationId= deep links pending branch merge.",
+      "Merged into Frontend from Fraud-intelligence and wired to Person 2's /transactions, /cases, and /network endpoints plus Person 3's CustomerIntelligenceSignalSummary.",
   },
 ];

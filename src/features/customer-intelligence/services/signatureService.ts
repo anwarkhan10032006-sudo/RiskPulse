@@ -364,3 +364,52 @@ export function tamperBase64Signature(signatureBase64: string): string {
   bytes[0] = bytes[0] ^ 0xff;
   return arrayBufferToBase64(bytes);
 }
+
+/**
+ * Formats an SPKI Base64 public key into standard PEM (`-----BEGIN PUBLIC KEY-----`)
+ * accepted by Person 2's POST /api/devices/register endpoint.
+ */
+export function spkiBase64ToPem(spkiBase64: string): string {
+  const lines = spkiBase64.match(/.{1,64}/g) ?? [spkiBase64];
+  return `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----`;
+}
+
+function encodeDerInteger(raw: Uint8Array): Uint8Array {
+  let offset = 0;
+  while (offset < raw.length - 1 && raw[offset] === 0) {
+    offset += 1;
+  }
+  const sliced = raw.slice(offset);
+  const needsZeroPad = (sliced[0] & 0x80) !== 0;
+  const len = sliced.length + (needsZeroPad ? 1 : 0);
+  const out = new Uint8Array(2 + len);
+  out[0] = 0x02; // INTEGER tag
+  out[1] = len;
+  if (needsZeroPad) {
+    out[2] = 0x00;
+    out.set(sliced, 3);
+  } else {
+    out.set(sliced, 2);
+  }
+  return out;
+}
+
+/**
+ * Converts a Web Crypto IEEE P1363 ECDSA P-256 signature (64 bytes r||s)
+ * into ASN.1 DER format expected by Node's crypto.verify('sha256', ...).
+ */
+export function p1363ToDerBase64(p1363Base64: string): string {
+  const raw = base64ToUint8Array(p1363Base64);
+  if (raw.length !== 64) {
+    throw new Error(`Expected 64-byte P-256 P1363 signature, got ${raw.length} bytes.`);
+  }
+  const rDer = encodeDerInteger(raw.slice(0, 32));
+  const sDer = encodeDerInteger(raw.slice(32, 64));
+  const seqLen = rDer.length + sDer.length;
+  const der = new Uint8Array(2 + seqLen);
+  der[0] = 0x30; // SEQUENCE tag
+  der[1] = seqLen;
+  der.set(rDer, 2);
+  der.set(sDer, 2 + rDer.length);
+  return arrayBufferToBase64(der);
+}

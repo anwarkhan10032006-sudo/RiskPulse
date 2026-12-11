@@ -269,6 +269,13 @@ export function CustomerOnboardingPanel({
       setProfileSaveMsg(
         "Customer record updated and structural modification event recorded.",
       );
+    } catch (err) {
+      setEditErrors({
+        form:
+          err instanceof Error
+            ? err.message
+            : "Unable to update customer record on backend.",
+      });
     } finally {
       setSavingProfile(false);
     }
@@ -503,6 +510,9 @@ export function CustomerOnboardingPanel({
                   </div>
                 ) : null}
 
+                {editErrors.form ? (
+                  <p className="text-xs text-rp-critical">{editErrors.form}</p>
+                ) : null}
                 {profileSaveMsg ? (
                   <p className="text-xs text-rp-success">{profileSaveMsg}</p>
                 ) : null}

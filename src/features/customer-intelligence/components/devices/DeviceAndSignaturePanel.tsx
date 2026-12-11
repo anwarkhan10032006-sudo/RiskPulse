@@ -32,10 +32,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  verifyDeviceSignatureRemote,
+} from "@/features/customer-intelligence/services/customerIntelApi";
+import {
   generateDeviceEcdsaKeyPair,
   loadStoredKeyMetadataForCustomer,
   LocalSignatureChallengeRegistry,
+  p1363ToDerBase64,
   signChallengeWithStoredKey,
+  spkiBase64ToPem,
   tamperBase64Signature,
 } from "@/features/customer-intelligence/services/signatureService";
 import type {
@@ -52,13 +57,14 @@ interface DeviceAndSignaturePanelProps {
   customerId: string;
   customerName: string;
   devices: DeviceRecord[];
-  onRegisterDevice: (metadata: PermittedDeviceMetadata) => void;
+  onRegisterDevice: (metadata: PermittedDeviceMetadata) => void | Promise<void>;
   onSimulateNewDeviceScenario: () => void;
   onBindKeyToDevice: (
     deviceId: string,
     keyId: string,
     fingerprintSha256: string,
-  ) => void;
+    publicKeyPem: string,
+  ) => void | Promise<void>;
   onSignatureVerified: (
     deviceId: string,
     result: DigitalSignatureVerificationResult,
@@ -139,7 +145,7 @@ export function DeviceAndSignaturePanel({
     try {
       const metadata = await collectPermittedDeviceMetadata();
       setLiveMetadata(metadata);
-      onRegisterDevice(metadata);
+      await onRegisterDevice(metadata);
     } finally {
       setCollectingMeta(false);
     }
@@ -163,10 +169,12 @@ export function DeviceAndSignaturePanel({
       );
       setKeys((prev) => [metadata, ...prev]);
       setActiveKeyId(metadata.keyId);
-      onBindKeyToDevice(
+      const pem = spkiBase64ToPem(metadata.publicKeySpkiBase64);
+      await onBindKeyToDevice(
         selectedDeviceId,
         metadata.keyId,
         metadata.publicKeyFingerprintSha256,
+        pem,
       );
     } catch (err) {
       setCryptoError(
@@ -201,14 +209,30 @@ export function DeviceAndSignaturePanel({
       );
       setLastSignatureBase64(sigBase64);
 
-      const res = await registry.verifySignature({
+      const localRes = await registry.verifySignature({
         keyId: activeKeyId,
         challengeId: challenge.challengeId,
         payloadToVerify: challenge.canonicalPayload,
         signatureBase64: sigBase64,
       });
-      setVerificationResult(res);
-      onSignatureVerified(selectedDeviceId, res);
+
+      let finalResult = localRes;
+      if (localRes.verified) {
+        const derSigBase64 = p1363ToDerBase64(sigBase64);
+        const serverRes = await verifyDeviceSignatureRemote({
+          deviceId: selectedDeviceId,
+          keyId: activeKeyId,
+          challengeId: challenge.challengeId,
+          challenge: challenge.canonicalPayload,
+          derSignatureBase64: derSigBase64,
+        });
+        if (serverRes) {
+          finalResult = serverRes;
+        }
+      }
+
+      setVerificationResult(finalResult);
+      onSignatureVerified(selectedDeviceId, finalResult);
     } catch (err) {
       setCryptoError(
         err instanceof Error
@@ -236,16 +260,33 @@ export function DeviceAndSignaturePanel({
         challenge.canonicalPayload,
       );
       const tamperedSig = tamperBase64Signature(validSig);
-      const res = await registry.verifySignature({
+      let finalResult = await registry.verifySignature({
         keyId: activeKeyId,
         challengeId: challenge.challengeId,
         payloadToVerify: challenge.canonicalPayload,
         signatureBase64: tamperedSig,
       });
+
+      try {
+        const derTampered = p1363ToDerBase64(tamperedSig);
+        const serverRes = await verifyDeviceSignatureRemote({
+          deviceId: selectedDeviceId,
+          keyId: activeKeyId,
+          challengeId: challenge.challengeId,
+          challenge: challenge.canonicalPayload,
+          derSignatureBase64: derTampered,
+        });
+        if (serverRes) {
+          finalResult = serverRes;
+        }
+      } catch {
+        // Keep local tampered rejection result
+      }
+
       setActiveChallenge(challenge);
       setLastSignatureBase64(tamperedSig);
-      setVerificationResult(res);
-      onSignatureVerified(selectedDeviceId, res);
+      setVerificationResult(finalResult);
+      onSignatureVerified(selectedDeviceId, finalResult);
     } finally {
       setBusyCrypto(false);
     }
@@ -448,7 +489,11 @@ export function DeviceAndSignaturePanel({
               Real Web Crypto API (ECDSA P-256 + SHA-256). Private keys are non-extractable and remain strictly on this client device.
             </CardDescription>
           </div>
-          <SyntheticDataBadge label="Local Challenge Verifier Mode" />
+          {verificationResult?.verificationMode === "server_verified" ? (
+            <Badge variant="success">Server Verified (ECDSA P-256)</Badge>
+          ) : (
+            <SyntheticDataBadge label="Local Challenge Verifier Mode" />
+          )}
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-3 rounded-lg border border-rp-border bg-rp-sidebar/60 p-3 sm:grid-cols-3">
@@ -590,7 +635,9 @@ export function DeviceAndSignaturePanel({
                   )}
                   <span>
                     {verificationResult.verified
-                      ? "ECDSA SHA-256 Signature Verified (Local Adapter)"
+                      ? verificationResult.verificationMode === "server_verified"
+                        ? "ECDSA SHA-256 Verified by Backend"
+                        : "ECDSA SHA-256 Signature Verified (Local Adapter)"
                       : "Signature Rejected"}
                   </span>
                 </span>

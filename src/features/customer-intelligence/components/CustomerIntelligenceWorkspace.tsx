@@ -50,7 +50,13 @@ import {
 } from "@/features/customer-intelligence/services/behaviourTracker";
 import {
   composeCustomerSignalSummary,
+  createCustomerRemote,
+  fetchCustomerBehaviourRemote,
+  fetchCustomerDevicesRemote,
+  ingestBehaviourEventRemote,
   loadCustomerDirectoryForIntel,
+  registerCustomerDeviceRemote,
+  updateCustomerRemote,
 } from "@/features/customer-intelligence/services/customerIntelApi";
 import {
   appendDeviceSignatureEvent,
@@ -266,6 +272,40 @@ export function CustomerIntelligenceWorkspace() {
     };
   }, [urlCustomerId, sessionId]);
 
+  React.useEffect(() => {
+    if (!selectedCustomerId) return;
+    let active = true;
+    void Promise.all([
+      fetchCustomerDevicesRemote(selectedCustomerId),
+      fetchCustomerBehaviourRemote(selectedCustomerId),
+    ])
+      .then(([devicesRes, behaviourRes]) => {
+        if (!active) return;
+        if (!devicesRes && !behaviourRes) return;
+        setRuntimeMap((prev) => {
+          const current = prev[selectedCustomerId];
+          if (!current) return prev;
+          return {
+            ...prev,
+            [selectedCustomerId]: {
+              ...current,
+              devices: devicesRes ? devicesRes.devices : current.devices,
+              behaviourEvents:
+                behaviourRes && behaviourRes.events.length > 0
+                  ? behaviourRes.events
+                  : current.behaviourEvents,
+            },
+          };
+        });
+      })
+      .catch(() => {
+        // Keep session runtime state if customer telemetry lookup fails
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedCustomerId]);
+
   const activeState = selectedCustomerId
     ? runtimeMap[selectedCustomerId] ?? null
     : null;
@@ -340,6 +380,7 @@ export function CustomerIntelligenceWorkspace() {
         eventType: "SECTION_NAVIGATION",
         targetSection: nextTab,
       });
+      void ingestBehaviourEventRemote(navEvent);
       return {
         ...prev,
         [selectedCustomerId]: {
@@ -354,44 +395,55 @@ export function CustomerIntelligenceWorkspace() {
     record: OnboardingRecord,
     durationSeconds: number,
   ) => {
+    const remoteCustomer = await createCustomerRemote(record);
+    const resolvedCustomerId = remoteCustomer.customerId;
+    const syncedRecord: OnboardingRecord = {
+      ...record,
+      customerId: resolvedCustomerId,
+      isSynthetic: remoteCustomer.isSynthetic,
+    };
+
     const newCustomer: CustomerSummary = {
-      id: record.customerId,
-      name: record.fullName,
-      email: record.email,
-      registeredAt: record.updatedAt.slice(0, 10),
-      accountStatus: record.accountStatus,
-      riskScore: record.suspiciousIndicators.length > 0 ? 58 : 18,
-      riskLevel: record.suspiciousIndicators.length > 0 ? "medium" : "low",
+      id: resolvedCustomerId,
+      name: syncedRecord.fullName,
+      email: syncedRecord.email,
+      registeredAt: syncedRecord.updatedAt.slice(0, 10),
+      accountStatus: syncedRecord.accountStatus,
+      riskScore: syncedRecord.suspiciousIndicators.length > 0 ? 58 : 18,
+      riskLevel: syncedRecord.suspiciousIndicators.length > 0 ? "medium" : "low",
       deviceSummary: "Pending Device Registration",
-      lastActivityAt: record.updatedAt,
-      recentActivitySummary: "Customer onboarding submitted via RiskPulse P3",
-      indicators: record.suspiciousIndicators,
-      isSynthetic: true,
+      lastActivityAt: syncedRecord.updatedAt,
+      recentActivitySummary: remoteCustomer.isSynthetic
+        ? "Customer onboarding submitted via synthetic adapter"
+        : "Customer created in PostgreSQL via POST /api/customers",
+      indicators: syncedRecord.suspiciousIndicators,
+      isSynthetic: remoteCustomer.isSynthetic,
     };
 
     const seedBeh = seedBehaviourBaselineForCustomer(newCustomer);
     const submitEvent = createSanitizedBehaviourEvent({
-      customerId: record.customerId,
+      customerId: resolvedCustomerId,
       sessionId,
       eventType: "ONBOARDING_SUBMITTED",
       targetSection: "onboarding",
       durationMs: Math.round(durationSeconds * 1000),
       metadata: {
-        indicatorCount: record.suspiciousIndicators.length,
-        hasDocumentDigest: Boolean(record.documentDigestSha256),
+        indicatorCount: syncedRecord.suspiciousIndicators.length,
+        hasDocumentDigest: Boolean(syncedRecord.documentDigestSha256),
       },
     });
+    void ingestBehaviourEventRemote(submitEvent);
 
     setDirectory((prev) => [newCustomer, ...prev]);
     setRuntimeMap((prev) => ({
       ...prev,
-      [record.customerId]: {
+      [resolvedCustomerId]: {
         customer: newCustomer,
-        onboarding: record,
+        onboarding: syncedRecord,
         devices: [],
         lastSignatureResult: null,
         biometricSummary: {
-          customerId: record.customerId,
+          customerId: resolvedCustomerId,
           consentGranted: false,
           faceDetectionStatus: "not_started",
           faceMatchStatus: "not_started",
@@ -408,22 +460,28 @@ export function CustomerIntelligenceWorkspace() {
         behaviourEvents: [submitEvent],
       },
     }));
-    handleSelectCustomer(record.customerId);
+    handleSelectCustomer(resolvedCustomerId);
   };
 
   const handleProfileUpdated = async (
     custId: string,
     updated: OnboardingRecord,
   ) => {
+    const remoteResult = await updateCustomerRemote(custId, updated);
+    const syncedUpdated: OnboardingRecord = {
+      ...updated,
+      isSynthetic: remoteResult.isSynthetic,
+    };
+
     setDirectory((prev) =>
       prev.map((c) =>
         c.id === custId
           ? {
               ...c,
-              name: updated.fullName,
-              email: updated.email,
-              accountStatus: updated.accountStatus,
-              lastActivityAt: updated.updatedAt,
+              name: syncedUpdated.fullName,
+              email: syncedUpdated.email,
+              accountStatus: syncedUpdated.accountStatus,
+              lastActivityAt: syncedUpdated.updatedAt,
             }
           : c,
       ),
@@ -436,41 +494,57 @@ export function CustomerIntelligenceWorkspace() {
         sessionId,
         eventType: "PROFILE_MODIFIED",
         targetSection: "onboarding",
-        metadata: { verificationStatus: updated.verificationStatus },
+        metadata: { verificationStatus: syncedUpdated.verificationStatus },
       });
+      void ingestBehaviourEventRemote(modEvent);
       return {
         ...prev,
         [custId]: {
           ...current,
           customer: {
             ...current.customer,
-            name: updated.fullName,
-            email: updated.email,
-            accountStatus: updated.accountStatus,
-            lastActivityAt: updated.updatedAt,
+            name: syncedUpdated.fullName,
+            email: syncedUpdated.email,
+            accountStatus: syncedUpdated.accountStatus,
+            lastActivityAt: syncedUpdated.updatedAt,
           },
-          onboarding: updated,
+          onboarding: syncedUpdated,
           behaviourEvents: [modEvent, ...current.behaviourEvents],
         },
       };
     });
   };
 
-  const handleRegisterDevice = (metadata: PermittedDeviceMetadata) => {
+  const handleRegisterDevice = async (metadata: PermittedDeviceMetadata) => {
     if (!selectedCustomerId) return;
+    const remoteRes = await registerCustomerDeviceRemote({
+      customerId: selectedCustomerId,
+      fingerprintHash: metadata.deviceReference,
+      deviceName: `${metadata.platformSummary} (${metadata.viewportClass})`,
+      os: metadata.platformSummary,
+      browser: metadata.browserFamily,
+      isTrusted: metadata.isSecureContext,
+    });
+
     setRuntimeMap((prev) => {
       const current = prev[selectedCustomerId];
       if (!current) return prev;
-      const { record, isNewDevice } = registerOrUpdateDeviceRecord(
+      const localEval = registerOrUpdateDeviceRecord(
         selectedCustomerId,
         metadata,
         current.devices,
       );
+      const record = remoteRes ? remoteRes.device : localEval.record;
       const nextDevices = current.devices.some(
-        (d) => d.deviceId === record.deviceId,
+        (d) =>
+          d.deviceId === record.deviceId ||
+          d.deviceReference === record.deviceReference,
       )
         ? current.devices.map((d) =>
-            d.deviceId === record.deviceId ? record : d,
+            d.deviceId === record.deviceId ||
+            d.deviceReference === record.deviceReference
+              ? record
+              : d,
           )
         : [record, ...current.devices];
 
@@ -479,8 +553,9 @@ export function CustomerIntelligenceWorkspace() {
         sessionId,
         eventType: "DEVICE_REGISTERED",
         targetSection: "devices-signatures",
-        metadata: { isNewDevice, trustLevel: record.trustLevel },
+        metadata: { isNewDevice: localEval.isNewDevice, trustLevel: record.trustLevel },
       });
+      void ingestBehaviourEventRemote(devEvent);
 
       return {
         ...prev,
@@ -494,7 +569,7 @@ export function CustomerIntelligenceWorkspace() {
   };
 
   const handleSimulateNewDeviceScenario = () => {
-    handleRegisterDevice({
+    void handleRegisterDevice({
       deviceReference: `devref_sim_${Date.now().toString(36).slice(-6)}`,
       platformSummary: "Linux Desktop (Simulated)",
       browserFamily: "Firefox Nightly (Simulated)",
@@ -507,12 +582,28 @@ export function CustomerIntelligenceWorkspace() {
     });
   };
 
-  const handleBindKeyToDevice = (
+  const handleBindKeyToDevice = async (
     deviceId: string,
     keyId: string,
     fingerprintSha256: string,
+    publicKeyPem: string,
   ) => {
     if (!selectedCustomerId) return;
+    const targetDevice = runtimeMap[selectedCustomerId]?.devices.find(
+      (d) => d.deviceId === deviceId,
+    );
+    const remoteRes = targetDevice
+      ? await registerCustomerDeviceRemote({
+          customerId: selectedCustomerId,
+          fingerprintHash: targetDevice.deviceReference,
+          deviceName: targetDevice.platformSummary,
+          os: targetDevice.platformSummary,
+          browser: targetDevice.browserFamily,
+          isTrusted: true,
+          publicKeyPem,
+        })
+      : null;
+
     setRuntimeMap((prev) => {
       const current = prev[selectedCustomerId];
       if (!current) return prev;
@@ -520,11 +611,21 @@ export function CustomerIntelligenceWorkspace() {
         ...prev,
         [selectedCustomerId]: {
           ...current,
-          devices: current.devices.map((d) =>
-            d.deviceId === deviceId
-              ? bindCryptographicKeyToDevice(d, keyId, fingerprintSha256)
-              : d,
-          ),
+          devices: current.devices.map((d) => {
+            if (d.deviceId !== deviceId) return d;
+            const bound = bindCryptographicKeyToDevice(
+              d,
+              keyId,
+              fingerprintSha256,
+            );
+            return remoteRes
+              ? {
+                  ...bound,
+                  deviceId: remoteRes.device.deviceId,
+                  isSynthetic: false,
+                }
+              : bound;
+          }),
         },
       };
     });
