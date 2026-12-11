@@ -11,16 +11,12 @@ import type {
   CaseNote,
   CaseWorkflowStatus,
   InvestigationCase,
-  MuleChainSummary,
-  MuleClusterIndicator,
-  MuleFlowLink,
   RecommendationDecisionStatus,
   VerificationRecommendation,
 } from "../types";
 import {
   SYNTHETIC_ATTACK_REPLAY,
   SYNTHETIC_INVESTIGATION_CASES,
-  SYNTHETIC_MULE_CLUSTERS,
   SYNTHETIC_VERIFICATION_RECOMMENDATIONS,
 } from "../demo/investigationDemo";
 
@@ -40,7 +36,6 @@ export const BACKEND_INVESTIGATION_ENDPOINTS = {
     `/network/${encodeURIComponent(customerId)}/history`,
   networkExport: (customerId: string) =>
     `/network/${encodeURIComponent(customerId)}/export`,
-  mules: "/mules",
   riskEngineConfig: "/risk-engine/config",
   riskRuleUpdate: (code: string) => `/risk-engine/rules/${encodeURIComponent(code)}`,
   riskThresholdsUpdate: "/risk-engine/thresholds",
@@ -51,7 +46,6 @@ export const BACKEND_INVESTIGATION_ENDPOINTS = {
 } as const;
 
 export const DRAFT_UNIMPLEMENTED_ENDPOINTS = {
-  mules: "/fraud-intelligence/mules",
   replay: (incidentId: string) =>
     `/fraud-intelligence/replay/${encodeURIComponent(incidentId)}`,
   recommendations: "/fraud-intelligence/recommendations",
@@ -462,96 +456,6 @@ export async function addInvestigationCaseNote(
       },
       isSynthetic: true,
     }),
-  );
-}
-
-export async function fetchMuleClusters(customerId?: string): Promise<{
-  clusters: MuleClusterIndicator[];
-  disclaimer?: string;
-  analyzedTransactions?: number;
-  isSynthetic: boolean;
-}> {
-  return withDemoFallback<{
-    clusters: MuleClusterIndicator[];
-    disclaimer?: string;
-    analyzedTransactions?: number;
-    isSynthetic: boolean;
-  }>(
-    async () => {
-      const response = await apiClient.get<{
-        clusters: Array<{
-          clusterId: string;
-          label: string;
-          primaryCustomerId: string;
-          accountIds: string[];
-          customerNames: Array<{ id: string; externalId: string; fullName: string }>;
-          intermediaryAccounts: Array<{
-            accountNumber: string;
-            name: string;
-            bankCode: string;
-            senderCount: number;
-            totalVolume: number;
-          }>;
-          fanInCount: number;
-          fanOutCount: number;
-          passThroughRatio: number;
-          avgHoldMinutes: number;
-          suspicionScore: number;
-          riskLevel: string;
-          signals: Array<{
-            code: string;
-            label: string;
-            severity: string;
-            description: string;
-            weight: number;
-          }>;
-          chains: MuleChainSummary[];
-          flows: MuleFlowLink[];
-        }>;
-        disclaimer: string;
-        analyzedTransactions: number;
-      }>(BACKEND_INVESTIGATION_ENDPOINTS.mules, {
-        params: { customerId: customerId || undefined },
-      });
-
-      const clusters: MuleClusterIndicator[] = response.data.clusters.map((c) => ({
-        clusterId: c.clusterId,
-        label: c.label,
-        primaryCustomerId: c.primaryCustomerId,
-        accountIds: c.accountIds,
-        customerNames: c.customerNames,
-        intermediaryAccounts: c.intermediaryAccounts,
-        fanInCount: c.fanInCount,
-        fanOutCount: c.fanOutCount,
-        passThroughRatio: c.passThroughRatio,
-        avgHoldMinutes: c.avgHoldMinutes,
-        riskScore: Math.round(c.suspicionScore),
-        riskLevel: mapRiskLevel(c.riskLevel),
-        indicators: c.signals.map((s) => ({
-          id: `${c.clusterId}-${s.code}`,
-          label: s.label,
-          category: "network",
-          severity: mapRiskLevel(s.severity),
-          description: s.description,
-          weight: s.weight,
-        })),
-        chains: c.chains,
-        flows: c.flows,
-        isSynthetic: false,
-      }));
-
-      return {
-        clusters,
-        disclaimer: response.data.disclaimer,
-        analyzedTransactions: response.data.analyzedTransactions,
-        isSynthetic: false,
-      };
-    },
-    () => ({
-      clusters: SYNTHETIC_MULE_CLUSTERS,
-      isSynthetic: true,
-    }),
-    true,
   );
 }
 

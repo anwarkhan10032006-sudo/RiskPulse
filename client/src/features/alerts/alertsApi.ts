@@ -1,4 +1,5 @@
 import { apiClient } from "@/lib/apiClient";
+import { formatAlertCopy } from "./formatAlertMessage";
 import type {
   AlertAssigneeOption,
   AlertBackendStatus,
@@ -124,18 +125,20 @@ function extractSupportingEvidence(dto: BackendAlertDto): string[] {
 }
 
 function mapAlertRecord(dto: BackendAlertDto): LiveAlertRecord {
-  const title = cleanPlainText(dto.title || "Suspicious Activity Alert");
-  const reason = cleanPlainText(
-    dto.description || "Suspicious activity detected requiring review.",
-  );
-  const shortReason =
-    reason.length > 120 ? `${reason.slice(0, 117).trimEnd()}…` : reason;
+  const formatted = formatAlertCopy({
+    title: dto.title,
+    description: dto.description,
+    riskLevel: dto.riskLevel,
+    riskScore: dto.riskScore ?? dto.riskAssessment?.riskScore ?? 0,
+    transaction: dto.transaction ?? null,
+    triggeredSignals: dto.riskAssessment?.triggeredSignals,
+  });
 
   return {
     id: dto.id,
-    title,
-    reason,
-    shortReason,
+    title: formatted.title,
+    reason: formatted.reason,
+    shortReason: formatted.shortReason,
     severity: mapSeverity(dto.riskLevel),
     riskScore: Math.round(
       dto.riskScore ?? dto.riskAssessment?.riskScore ?? 0,

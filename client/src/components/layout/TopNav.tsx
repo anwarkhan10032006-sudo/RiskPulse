@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { ROUTE_TITLES } from "@/config/navigation";
 import { useAuth } from "@/features/auth";
 import { shouldNotifyForAlert } from "@/features/settings/preferences";
+import { apiClient } from "@/lib/apiClient";
 import {
   connectAlertSocket,
   getRealtimeAlertStatus,
@@ -47,6 +48,8 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
   const [realtimeStatus, setRealtimeStatus] =
     React.useState<RealtimeStatusInfo>(() => getRealtimeAlertStatus());
   const [hasNewLiveAlert, setHasNewLiveAlert] = React.useState(false);
+  const [unreadCount, setUnreadCount] = React.useState(0);
+  const [unreadRefreshTick, setUnreadRefreshTick] = React.useState(0);
   const [liveToastAlert, setLiveToastAlert] = React.useState<AlertItem | null>(
     null,
   );
@@ -56,22 +59,50 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
     prefsRef.current = notificationPrefs;
   }, [notificationPrefs]);
 
+  // Keep TopNav unread badge synced with real (non-simulation) OPEN alerts
+  React.useEffect(() => {
+    if (!isAuthenticated) return;
+    const controller = new AbortController();
+    void apiClient
+      .get<{
+        items: Array<{ id: string }>;
+        pagination?: { total?: number };
+      }>("/alerts", {
+        params: { status: "OPEN", limit: 100 },
+        signal: controller.signal,
+      })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setUnreadCount(res.data.pagination?.total ?? res.data.items.length);
+      })
+      .catch(() => {
+        // Keep last known count on transient network hiccup
+      });
+    return () => controller.abort();
+  }, [isAuthenticated, unreadRefreshTick, pathname]);
+
   React.useEffect(() => {
     if (!isAuthenticated) return;
     const disconnect = connectAlertSocket({
       onStatusChange: setRealtimeStatus,
       onAlertCreated: (alert) => {
+        setUnreadRefreshTick((n) => n + 1);
         if (!shouldNotifyForAlert(alert, prefsRef.current)) return;
         setHasNewLiveAlert(true);
         setLiveToastAlert(alert);
       },
-      onAlertUpdated: () => {},
+      onAlertUpdated: () => {
+        setUnreadRefreshTick((n) => n + 1);
+      },
     });
     return () => disconnect();
   }, [isAuthenticated]);
 
+  const displayedUnreadCount = isAuthenticated ? unreadCount : 0;
   const showLiveAlertDot =
-    hasNewLiveAlert && notificationPrefs.realtimeBrowserBanner;
+    displayedUnreadCount === 0 &&
+    hasNewLiveAlert &&
+    notificationPrefs.realtimeBrowserBanner;
   const visibleLiveToast = notificationPrefs.realtimeBrowserBanner
     ? liveToastAlert
     : null;
@@ -158,7 +189,14 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
           >
             <Link href="/notifications">
               <Bell className="h-4 w-4 text-rp-text-secondary" />
-              {showLiveAlertDot ? (
+              {displayedUnreadCount > 0 ? (
+                <span
+                  aria-label={`${displayedUnreadCount} unread alerts`}
+                  className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-none text-white"
+                >
+                  {displayedUnreadCount > 99 ? "99+" : displayedUnreadCount}
+                </span>
+              ) : showLiveAlertDot ? (
                 <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-rose-500" />
               ) : null}
             </Link>
@@ -233,7 +271,7 @@ export function TopNav({ onOpenMobileNav }: TopNavProps) {
           </span>
           <div className="flex shrink-0 items-center gap-3">
             <Link
-              href="/notifications"
+              href={`/notifications?alertId=${encodeURIComponent(visibleLiveToast.id)}`}
               onClick={() => {
                 setHasNewLiveAlert(false);
                 setLiveToastAlert(null);

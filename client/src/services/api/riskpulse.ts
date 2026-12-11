@@ -3,6 +3,7 @@ import { SYNTHETIC_CUSTOMERS } from "@/data/mock/customers";
 import { SYNTHETIC_DASHBOARD_OVERVIEW } from "@/data/mock/dashboard";
 import { SYNTHETIC_ALERTS } from "@/data/mock/notifications";
 import { getSyntheticReportData } from "@/data/mock/reports";
+import { formatAlertCopy } from "@/features/alerts/formatAlertMessage";
 import {
   apiClient,
   isBackendUnavailableError,
@@ -103,6 +104,14 @@ interface BackendAlertDto {
     email?: string;
     riskLevel?: string;
   };
+  transaction?: {
+    amount?: number;
+    currency?: string;
+    channel?: string;
+    status?: string;
+    location?: string | null;
+    country?: string | null;
+  } | null;
   riskAssessment?: BackendRiskAssessment | null;
 }
 
@@ -300,10 +309,19 @@ export function mapBackendAlertToItem(
     ? dto.riskAssessment.triggeredSignals.map((s) => s.code.replace(/_/g, " "))
     : [];
 
-  return {
-    id: dto.id,
+  const formatted = formatAlertCopy({
     title: dto.title,
     description: dto.description,
+    riskLevel: dto.riskLevel,
+    riskScore: dto.riskScore,
+    transaction: dto.transaction ?? null,
+    triggeredSignals: dto.riskAssessment?.triggeredSignals,
+  });
+
+  return {
+    id: dto.id,
+    title: formatted.title,
+    description: formatted.shortReason,
     severity: mapRiskLevel(dto.riskLevel),
     riskScore: Math.round(dto.riskScore),
     status: mapAlertStatus(dto.status),
@@ -458,9 +476,9 @@ export async function fetchDashboardOverview(): Promise<DashboardOverviewData> {
         riskDistribution: buildRiskDistributionPoints(
           distributionRes.data.customers,
         ),
-        recentAlerts: recentAlertsRes.data.alerts.map((alert) =>
-          mapBackendAlertToItem(alert, caseByCustomer),
-        ),
+        recentAlerts: recentAlertsRes.data.alerts
+          .slice(0, 5)
+          .map((alert) => mapBackendAlertToItem(alert, caseByCustomer)),
         recentInvestigations: casesRes.data.items.map((item) => ({
           id: item.id,
           caseId: item.caseNumber,
@@ -753,10 +771,19 @@ export async function fetchReportsSummary(
             ).length,
             accountStatus: mapAccountStatus(c),
             topSignal:
-              matchingAlert?.title ??
-              (c.isFlagged
-                ? `Flagged (${c.externalId})`
-                : `Baseline (${c.externalId})`),
+              matchingAlert
+                ? formatAlertCopy({
+                    title: matchingAlert.title,
+                    description: matchingAlert.description,
+                    riskLevel: matchingAlert.riskLevel,
+                    riskScore: matchingAlert.riskScore,
+                    transaction: matchingAlert.transaction ?? null,
+                    triggeredSignals:
+                      matchingAlert.riskAssessment?.triggeredSignals,
+                  }).title
+                : c.isFlagged
+                  ? `Flagged (${c.externalId})`
+                  : `Baseline (${c.externalId})`,
           };
         }),
         isSynthetic: false,

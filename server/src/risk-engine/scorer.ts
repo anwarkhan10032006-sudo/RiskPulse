@@ -42,6 +42,53 @@ export interface RiskEvaluationOutcome {
   recommendedTransactionStatus: TransactionStatus;
 }
 
+function buildReadableAlertCopy(
+  triggeredSignals: RiskSignalResult[],
+  transaction: {
+    amount: number;
+    currency: string;
+    channel: string;
+    location: string | null;
+    country: string | null;
+  },
+  recommendedStatus: TransactionStatus
+): { title: string; description: string } {
+  const codes = new Set(triggeredSignals.map((s) => s.code));
+  const actionVerb =
+    recommendedStatus === TransactionStatus.BLOCKED ? 'Blocked' : 'Flagged';
+  const amountLabel = `${transaction.currency} ${Math.round(transaction.amount).toLocaleString('en-IN')}`;
+  const placeSuffix = transaction.location
+    ? ` from ${transaction.location}${transaction.country ? `, ${transaction.country}` : ''}`
+    : '';
+
+  let title = `${actionVerb} High-Risk ${transaction.channel} Transfer`;
+  if (codes.has('LOCATION_IMPOSSIBLE_TRAVEL') || codes.has('LOCATION_COUNTRY_MISMATCH')) {
+    title = `${actionVerb} Overseas Transfer & Location Mismatch`;
+  } else if (codes.has('TX_CROSS_ACCOUNT_CORRELATION')) {
+    title = `${actionVerb} Transfer Linked to Shared Account Details`;
+  } else if (codes.has('TX_RAPID_FUND_MOVEMENT')) {
+    title = 'Rapid Outgoing Transfers Across Multiple Recipients';
+  } else if (codes.has('TX_NEW_BENEFICIARY_RAPID_TRANSFER')) {
+    title = `${actionVerb} Immediate Transfer to New Unverified Recipient`;
+  } else if (codes.has('VELOCITY_CRITICAL_BURST') || codes.has('TX_SPLITTING_STRUCTURING')) {
+    title = 'Rapid Burst of Repeated Transfers Detected';
+  } else if (codes.has('DEVICE_UNTRUSTED_HIGH_VALUE')) {
+    title = `${actionVerb} High-Value Transfer from Unrecognised Device`;
+  } else if (codes.has('AMOUNT_EXTREME_DEVIATION') || codes.has('AMOUNT_HIGH_DEVIATION')) {
+    title = `${actionVerb} Unusually Large ${transaction.channel} Transfer`;
+  }
+
+  const primaryReason =
+    triggeredSignals[0]?.description
+      ?.replace(/\bSHARED_BENEFICIARY\b/g, 'shared recipient')
+      .replace(/\bSHARED_DEVICE\b/g, 'shared device')
+      .replace(/\bSHARED_IP\b/g, 'shared network address')
+      .trim() ?? 'Unusual activity deviated from the customer baseline.';
+
+  const description = `${actionVerb} ${amountLabel} ${transaction.channel} transfer${placeSuffix}. ${primaryReason}`;
+  return { title, description };
+}
+
 export async function evaluateTransactionRisk(
   transactionId: string
 ): Promise<RiskEvaluationOutcome> {
@@ -315,10 +362,11 @@ export async function evaluateTransactionRisk(
     if (riskScore >= activeAlertThreshold) {
       const topSignalCode = triggeredSignals[0]?.code ?? 'MULTI_SIGNAL';
       const groupKey = `${transaction.customerId}:${riskLevel}:${topSignalCode}`;
-      const topSignalSummary = triggeredSignals
-        .slice(0, 3)
-        .map((s) => s.code)
-        .join(', ');
+      const readableCopy = buildReadableAlertCopy(
+        triggeredSignals,
+        transaction,
+        recommendedTransactionStatus
+      );
 
       const tenMinutesAgo = new Date(Date.now() - 10 * 60_000);
       const existingGroup = await tx.fraudAlert.findFirst({
@@ -339,7 +387,7 @@ export async function evaluateTransactionRisk(
             riskScore: Math.max(existingGroup.riskScore, riskScore),
             transactionId: transaction.id,
             riskAssessmentId: assessment.id,
-            description: `Grouped indicator (${existingGroup.occurrenceCount + 1} occurrences in 10m) — latest ${transaction.currency} ${transaction.amount} ${transaction.channel}. Signals: ${topSignalSummary}.`,
+            description: `${existingGroup.occurrenceCount + 1} similar high-risk transfers detected within 10 minutes — latest ${transaction.currency} ${Math.round(transaction.amount).toLocaleString('en-IN')} via ${transaction.channel}.`,
           },
         });
         updatedExistingAlert = true;
@@ -349,8 +397,8 @@ export async function evaluateTransactionRisk(
             customerId: transaction.customerId,
             riskAssessmentId: assessment.id,
             transactionId: transaction.id,
-            title: `${riskLevel} Risk Transaction Indicator (${riskScore}/100)`,
-            description: `Elevated risk indicator triggered for ${transaction.currency} ${transaction.amount} ${transaction.channel} transaction. Signals: ${topSignalSummary}. Review required to confirm whether activity is legitimate.`,
+            title: readableCopy.title,
+            description: readableCopy.description,
             riskScore,
             riskLevel,
             status: AlertStatus.OPEN,

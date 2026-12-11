@@ -16,7 +16,6 @@ export interface NavigationItem {
     | "settings"
     | "user-circle"
     | "shield-alert"
-    | "git-fork"
     | "bot"
     | "play"
     | "scale"

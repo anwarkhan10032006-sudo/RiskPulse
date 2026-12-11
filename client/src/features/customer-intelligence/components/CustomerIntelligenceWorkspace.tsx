@@ -298,25 +298,6 @@ export function CustomerIntelligenceWorkspace() {
               identity checks, registered devices, behavioural patterns, and risk
               assessment.
             </p>
-            {customers.length > 0 ? (
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
-                {customers.slice(0, 5).map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => handleSelectCustomer(c.id)}
-                    className="rounded-lg border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-80 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--ci-bg)",
-                      borderColor: "var(--ci-border)",
-                      color: "var(--ci-text)",
-                    }}
-                  >
-                    {c.externalId} · {c.fullName}
-                  </button>
-                ))}
-              </div>
-            ) : null}
           </div>
         ) : null}
 

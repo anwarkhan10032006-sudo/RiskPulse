@@ -49,7 +49,7 @@ const RATE_LIMIT_MAX_REQUESTS = 20;
 const sessions = new Map<string, ConversationSession>();
 const rateLimitBuckets = new Map<string, number[]>();
 
-const SYSTEM_INSTRUCTION = `You are RiskPulse Investigation Copilot, an evidence-grounded financial fraud investigation assistant for bank fraud analysts and investigators.
+const SYSTEM_INSTRUCTION = `You are RiskPulse Gemini AI Assistant, an evidence-grounded financial fraud investigation assistant for bank fraud analysts and investigators.
 
 STRICT RULES:
 1. ALWAYS retrieve fresh evidence from the PostgreSQL database using your read-only tools before answering any question about customers, transactions, alerts, devices, behaviour, connected accounts, or investigation cases — even on follow-up questions.
@@ -181,7 +181,8 @@ export async function runGeminiCopilotQuery(
   actorUser: { id: string; role: Role },
   ipAddress?: string
 ): Promise<CopilotQueryResult> {
-  if (!env.GEMINI_API_KEY) {
+  const apiKey = (process.env.GEMINI_API_KEY ?? env.GEMINI_API_KEY ?? '').trim();
+  if (!apiKey) {
     throw new ApiError(
       503,
       'Gemini AI service is not configured on the server (missing GEMINI_API_KEY).'
@@ -208,7 +209,11 @@ export async function runGeminiCopilotQuery(
     { role: 'user', parts: [{ text: input.message }] },
   ];
 
-  const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
+  const ai = new GoogleGenAI({ apiKey });
+  const DEFAULT_MODEL = 'gemini-2.5-flash';
+  let activeModel =
+    (process.env.GEMINI_MODEL ?? env.GEMINI_MODEL ?? DEFAULT_MODEL).trim() ||
+    DEFAULT_MODEL;
   const toolsUsed = new Set<string>();
   const referencesMap = new Map<string, CopilotReference>();
   let totalToolCalls = 0;
@@ -216,11 +221,11 @@ export async function runGeminiCopilotQuery(
 
   let finalText = '';
 
-  try {
-    for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
-      const response = await withTimeout(
+  const callGenerateContent = async () => {
+    try {
+      return await withTimeout(
         ai.models.generateContent({
-          model: env.GEMINI_MODEL,
+          model: activeModel,
           contents,
           config: {
             systemInstruction: SYSTEM_INSTRUCTION,
@@ -230,6 +235,33 @@ export async function runGeminiCopilotQuery(
         }),
         GEMINI_TIMEOUT_MS
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (
+        activeModel !== DEFAULT_MODEL &&
+        /not found|404|unsupported model/i.test(msg)
+      ) {
+        activeModel = DEFAULT_MODEL;
+        return await withTimeout(
+          ai.models.generateContent({
+            model: activeModel,
+            contents,
+            config: {
+              systemInstruction: SYSTEM_INSTRUCTION,
+              temperature: 0.2,
+              tools: [{ functionDeclarations: COPILOT_FUNCTION_DECLARATIONS }],
+            },
+          }),
+          GEMINI_TIMEOUT_MS
+        );
+      }
+      throw err;
+    }
+  };
+
+  try {
+    for (let iteration = 0; iteration < MAX_TOOL_ITERATIONS; iteration += 1) {
+      const response = await callGenerateContent();
 
       const functionCalls = response.functionCalls;
       if (!functionCalls || functionCalls.length === 0) {
@@ -298,7 +330,9 @@ export async function runGeminiCopilotQuery(
     const rawMessage =
       error instanceof Error ? error.message : 'Unexpected Gemini AI error';
     const isAuthError =
-      /api key|unauthorized|permission_denied|401|403/i.test(rawMessage);
+      /api key|api_key_invalid|unauthorized|permission_denied|401|403/i.test(
+        rawMessage
+      );
     const isQuotaError = /quota|rate limit|resource_exhausted|429/i.test(
       rawMessage
     );
@@ -313,13 +347,13 @@ export async function runGeminiCopilotQuery(
     if (isQuotaError) {
       throw new ApiError(
         429,
-        'Gemini AI quota or rate limit was exceeded. Please try again shortly.'
+        'Gemini API quota exceeded or rate-limited. Please wait a moment or check your API key quota.'
       );
     }
     if (isModelError) {
       throw new ApiError(
         502,
-        `Configured Gemini model "${env.GEMINI_MODEL}" is unavailable. Please verify GEMINI_MODEL on the server.`
+        `Configured Gemini model "${activeModel}" is unavailable. Please verify GEMINI_MODEL on the server.`
       );
     }
 

@@ -229,56 +229,6 @@ export interface FraudNetworkGraph {
   isSynthetic?: boolean;
 }
 
-export interface MuleFlowLink {
-  id: string;
-  sourceId: string;
-  sourceLabel: string;
-  targetId: string;
-  targetLabel: string;
-  targetType: "customer" | "beneficiary";
-  amount: number;
-  currency: string;
-  channel: string;
-  timestamp: string;
-  riskScore: number;
-}
-
-export interface MuleChainSummary {
-  chainId: string;
-  patternType: string;
-  hops: string[];
-  hopLabels: string[];
-  totalAmount: number;
-  currency: string;
-  spanMinutes: number;
-  description: string;
-}
-
-export interface MuleClusterIndicator {
-  clusterId: string;
-  label: string;
-  primaryCustomerId?: string;
-  accountIds: string[];
-  customerNames?: Array<{ id: string; externalId: string; fullName: string }>;
-  intermediaryAccounts?: Array<{
-    accountNumber: string;
-    name: string;
-    bankCode: string;
-    senderCount: number;
-    totalVolume: number;
-  }>;
-  fanInCount: number;
-  fanOutCount: number;
-  passThroughRatio: number;
-  avgHoldMinutes: number;
-  riskScore: number;
-  riskLevel: RiskLevel;
-  indicators: RiskIndicator[];
-  chains?: MuleChainSummary[];
-  flows?: MuleFlowLink[];
-  isSynthetic?: boolean;
-}
-
 export interface AttackReplayEvent {
   id: string;
   incidentId: string;

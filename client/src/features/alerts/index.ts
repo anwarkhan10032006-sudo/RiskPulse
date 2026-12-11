@@ -14,4 +14,5 @@ export {
 } from "@/lib/socket";
 export * from "./types";
 export * from "./alertsApi";
+export * from "./formatAlertMessage";
 export { AlertsWorkspace } from "./components/AlertsWorkspace";

@@ -30,7 +30,10 @@ const customerSummarySelect = {
 export async function listAlerts(query: ListAlertsQuery) {
   const { status, riskLevel, customerId, page, limit } = query;
 
-  const where: Prisma.FraudAlertWhereInput = { isSimulation: false };
+  const where: Prisma.FraudAlertWhereInput = {
+    isSimulation: false,
+    customer: { isSimulation: false },
+  };
   if (status) where.status = status;
   if (riskLevel) where.riskLevel = riskLevel;
   if (customerId) where.customerId = customerId;
@@ -54,7 +57,11 @@ export async function listAlerts(query: ListAlertsQuery) {
     }),
     prisma.fraudAlert.count({ where }),
     prisma.fraudAlert.count({
-      where: { isSimulation: false, createdAt: { gte: startOfDay } },
+      where: {
+        isSimulation: false,
+        customer: { isSimulation: false },
+        createdAt: { gte: startOfDay },
+      },
     }),
   ]);
 
@@ -75,6 +82,7 @@ export async function listAlertHistory(query: AlertHistoryQuery) {
 
   const where: Prisma.FraudAlertWhereInput = {
     isSimulation: false,
+    customer: { isSimulation: false },
     status: { in: [AlertStatus.RESOLVED, AlertStatus.FALSE_POSITIVE] },
   };
   if (riskLevel) where.riskLevel = riskLevel;

@@ -132,7 +132,7 @@ export function InvestigationCopilotView({
           message:
             err instanceof Error
               ? err.message
-              : "Unable to get a response from Copilot. Please try again.",
+              : "Unable to get a response from Gemini AI Assistant. Please try again.",
           lastPrompt: trimmed,
         });
       } finally {
@@ -188,7 +188,7 @@ export function InvestigationCopilotView({
               className="text-2xl font-bold tracking-tight"
               style={{ color: "var(--ci-text)" }}
             >
-              Investigation Copilot
+              Gemini AI Assistant
             </h1>
             <p
               className="mt-1 text-sm"
@@ -403,7 +403,7 @@ export function InvestigationCopilotView({
               onKeyDown={handleKeyDown}
               disabled={loading}
               placeholder="Ask about a customer, suspicious transaction, connected accounts, or case…"
-              aria-label="Ask Investigation Copilot"
+              aria-label="Ask Gemini AI Assistant"
               className="max-h-36 min-h-[40px] flex-1 resize-none rounded-lg border px-3 py-2 text-xs leading-relaxed focus:outline-none disabled:opacity-60 sm:text-sm"
               style={{
                 backgroundColor: "var(--ci-bg)",

@@ -1,6 +1,8 @@
+import path from 'path';
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
+dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config();
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -19,12 +21,17 @@ const envSchema = z.object({
     : z.string().min(1).default('riskpulse-dev-secret-change-in-production'),
   JWT_EXPIRES_IN: z.string().min(1).default('1d'),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
-  GEMINI_API_KEY: z.string().trim().optional().default(''),
+  GEMINI_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim()),
   GEMINI_MODEL: z
     .string()
-    .trim()
     .optional()
-    .transform((v) => (v && v.length > 0 ? v : 'gemini-4-hydrogen')),
+    .transform((v) => {
+      const cleaned = (v ?? '').trim();
+      return cleaned.length > 0 ? cleaned : 'gemini-2.5-flash';
+    }),
 });
 
 const parsed = envSchema.safeParse(process.env);

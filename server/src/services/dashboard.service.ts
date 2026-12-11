@@ -19,16 +19,20 @@ export async function getDashboardOverview() {
   ] = await Promise.all([
     prisma.customer.count({ where: { isSimulation: false } }),
     prisma.customer.count({ where: { isSimulation: false, isFlagged: true } }),
-    prisma.transaction.count({ where: { isSimulation: false } }),
+    prisma.transaction.count({
+      where: { isSimulation: false, customer: { isSimulation: false } },
+    }),
     prisma.transaction.count({
       where: {
         isSimulation: false,
+        customer: { isSimulation: false },
         status: { in: [TransactionStatus.FLAGGED, TransactionStatus.BLOCKED] },
       },
     }),
     prisma.fraudAlert.count({
       where: {
         isSimulation: false,
+        customer: { isSimulation: false },
         status: {
           in: [
             AlertStatus.OPEN,
@@ -41,6 +45,7 @@ export async function getDashboardOverview() {
     prisma.fraudAlert.count({
       where: {
         isSimulation: false,
+        customer: { isSimulation: false },
         riskLevel: RiskLevel.CRITICAL,
         status: {
           in: [
@@ -53,6 +58,7 @@ export async function getDashboardOverview() {
     }),
     prisma.investigationCase.count({
       where: {
+        customer: { isSimulation: false },
         status: {
           in: [CaseStatus.OPEN, CaseStatus.IN_PROGRESS, CaseStatus.ESCALATED],
         },
@@ -81,10 +87,12 @@ export async function getRiskDistribution() {
   const [customerGroups, assessmentGroups] = await Promise.all([
     prisma.customer.groupBy({
       by: ['riskLevel'],
+      where: { isSimulation: false },
       _count: { _all: true },
     }),
     prisma.riskAssessment.groupBy({
       by: ['riskLevel'],
+      where: { customer: { isSimulation: false } },
       _count: { _all: true },
     }),
   ]);
@@ -120,6 +128,8 @@ export async function getTransactionTrends(days = 7) {
 
   const transactions = await prisma.transaction.findMany({
     where: {
+      isSimulation: false,
+      customer: { isSimulation: false },
       timestamp: { gte: since },
     },
     select: {
@@ -206,6 +216,10 @@ export async function getTransactionTrends(days = 7) {
 
 export async function getRecentAlerts() {
   return prisma.fraudAlert.findMany({
+    where: {
+      isSimulation: false,
+      customer: { isSimulation: false },
+    },
     include: {
       customer: {
         select: {
@@ -216,9 +230,26 @@ export async function getRecentAlerts() {
           riskLevel: true,
         },
       },
+      transaction: {
+        select: {
+          id: true,
+          amount: true,
+          currency: true,
+          channel: true,
+          status: true,
+          location: true,
+          country: true,
+          timestamp: true,
+        },
+      },
+      riskAssessment: {
+        select: {
+          triggeredSignals: true,
+        },
+      },
     },
     orderBy: { createdAt: 'desc' },
-    take: 10,
+    take: 5,
   });
 }
 

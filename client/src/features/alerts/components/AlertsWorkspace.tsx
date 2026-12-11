@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
   CheckCheck,
@@ -45,6 +46,8 @@ function triggerDownload(filename: string, content: string, mimeType: string) {
 }
 
 export function AlertsWorkspace() {
+  const searchParams = useSearchParams();
+  const urlAlertId = searchParams.get("alertId");
   const { user, isAuthenticated, appPrefs } = useAuth();
   const effectiveTheme = resolveEffectiveTheme(appPrefs.theme);
   const canManageCasesAndResolve =
@@ -159,10 +162,12 @@ export function AlertsWorkspace() {
     });
   }, [alerts, searchQuery, severityFilter]);
 
+  const activeAlertId = selectedAlertId ?? urlAlertId;
+
   const selectedAlert = React.useMemo(() => {
-    if (!selectedAlertId) return null;
-    return alerts.find((item) => item.id === selectedAlertId) ?? null;
-  }, [alerts, selectedAlertId]);
+    if (!activeAlertId) return null;
+    return alerts.find((item) => item.id === activeAlertId) ?? null;
+  }, [alerts, activeAlertId]);
 
   const unreadAlerts = React.useMemo(
     () => alerts.filter((item) => item.isUnread),
@@ -607,7 +612,7 @@ export function AlertsWorkspace() {
                 <AlertListSection
                   alerts={filteredAlerts}
                   totalAlertsCount={alerts.length}
-                  selectedAlertId={selectedAlertId}
+                  selectedAlertId={activeAlertId}
                   searchQuery={searchQuery}
                   severityFilter={severityFilter}
                   onSearchChange={setSearchQuery}

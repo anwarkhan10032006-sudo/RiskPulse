@@ -270,35 +270,43 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             {data.recentAlerts.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+              <p className="rounded-xl border border-dashed border-rp-border p-6 text-center text-xs text-rp-text-secondary">
                 No active alerts right now.
               </p>
             ) : (
-              data.recentAlerts.map((alert) => (
+              data.recentAlerts.slice(0, 5).map((alert) => (
                 <div
                   key={alert.id}
-                  className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-3 rounded-xl border border-rp-border bg-rp-card-elevated/60 p-3.5 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <RiskBadge level={alert.severity} />
                       <StatusBadge status={alert.status} />
+                      {typeof alert.riskScore === "number" ? (
+                        <span className="rounded-full border border-rp-border bg-rp-card px-2 py-0.5 text-[11px] font-medium tabular-nums text-rp-text-secondary">
+                          Risk {alert.riskScore}/100
+                        </span>
+                      ) : null}
                     </div>
-                    <p className="truncate text-sm font-medium text-slate-900">
+                    <p className="truncate text-sm font-semibold text-rp-text">
                       {alert.title}
                     </p>
-                    <p className="truncate text-xs text-slate-500">
+                    <p className="line-clamp-1 text-xs text-rp-text-secondary">
+                      {alert.description}
+                    </p>
+                    <p className="truncate text-[11px] font-medium text-rp-text-muted">
                       {alert.customerName ?? "Account Alert"}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {alert.customerId ? (
-                      <Button asChild variant="outline" size="sm">
-                        <Link href={`/customers/${alert.customerId}`}>
-                          Inspect
-                        </Link>
-                      </Button>
-                    ) : null}
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        href={`/notifications?alertId=${encodeURIComponent(alert.id)}`}
+                      >
+                        Inspect
+                      </Link>
+                    </Button>
                   </div>
                 </div>
               ))
