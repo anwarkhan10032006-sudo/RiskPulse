@@ -1,10 +1,11 @@
-import path from 'path';
-import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import { KycStatus, Prisma } from '@prisma/client';
-import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { ApiError } from '../utils/ApiError';
+import {
+  assertGeminiConfigured,
+  generateGeminiContentWithFailover,
+} from '../utils/geminiClient';
 
 export type VerificationCheckStatus =
   | 'VERIFIED'
@@ -29,7 +30,6 @@ export interface VerificationDetailsPayload {
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB raw binary limit
 const MIN_IMAGE_BYTES = 80;
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const GEMINI_TIMEOUT_MS = 45_000;
 
 const VERIFICATION_DISCLAIMER =
@@ -89,83 +89,7 @@ function parseAndValidateImageDataUrl(
   };
 }
 
-function resolveGeminiClient(): { ai: GoogleGenAI; model: string } {
-  if (process.env.NODE_ENV !== 'production') {
-    dotenv.config({
-      path: path.resolve(__dirname, '../../.env'),
-      override: true,
-    });
-  }
-
-  const apiKey =
-    process.env.GEMINI_API_KEY?.trim() || env.GEMINI_API_KEY?.trim() || '';
-  if (!apiKey) {
-    throw new ApiError(
-      503,
-      'Gemini AI service is not configured on the server (missing GEMINI_API_KEY).'
-    );
-  }
-
-  const model =
-    process.env.GEMINI_MODEL?.trim() ||
-    env.GEMINI_MODEL?.trim() ||
-    DEFAULT_GEMINI_MODEL;
-
-  return {
-    ai: new GoogleGenAI({ apiKey }),
-    model,
-  };
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(
-        new ApiError(
-          504,
-          'Identity verification timed out waiting for Gemini AI. Please try again.'
-        )
-      );
-    }, ms);
-
-    promise
-      .then((value) => {
-        clearTimeout(timer);
-        resolve(value);
-      })
-      .catch((error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-  });
-}
-
-function mapGeminiError(error: unknown): ApiError {
-  if (error instanceof ApiError) return error;
-  const rawMessage = error instanceof Error ? error.message : String(error);
-
-  if (/429|quota|rate.?limit|RESOURCE_EXHAUSTED/i.test(rawMessage)) {
-    return new ApiError(
-      429,
-      'Gemini API quota exceeded or rate-limited. Please wait a moment or check your API key quota.'
-    );
-  }
-  if (/API_KEY_INVALID|invalid api key|PERMISSION_DENIED|401|403/i.test(rawMessage)) {
-    return new ApiError(
-      502,
-      'Gemini API key was rejected by Google AI. Verify GEMINI_API_KEY on the server.'
-    );
-  }
-
-  return new ApiError(
-    502,
-    'Unable to complete AI image verification at the moment. Please try again.'
-  );
-}
-
 async function generateStructuredJson<T>(params: {
-  ai: GoogleGenAI;
-  model: string;
   parts: Array<
     | { text: string }
     | { inlineData: { mimeType: string; data: string } }
@@ -173,58 +97,21 @@ async function generateStructuredJson<T>(params: {
   schema: Record<string, unknown>;
   systemInstruction: string;
 }): Promise<{ data: T; modelUsed: string }> {
-  const candidateModels = Array.from(
-    new Set([
-      params.model,
-      DEFAULT_GEMINI_MODEL,
-      'gemini-2.5-flash-lite',
-      'gemini-3.5-flash',
-      'gemini-4-hydrogen',
-    ])
-  );
-
-  const invoke = async (modelName: string) =>
-    withTimeout(
-      params.ai.models.generateContent({
-        model: modelName,
-        contents: [{ role: 'user', parts: params.parts }],
-        config: {
-          systemInstruction: params.systemInstruction,
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          responseSchema: params.schema,
-        },
-      }),
-      GEMINI_TIMEOUT_MS
-    );
-
-  let response;
-  let activeModel = candidateModels[0];
-  let lastError: unknown;
-  for (let idx = 0; idx < candidateModels.length; idx += 1) {
-    const candidate = candidateModels[idx];
-    try {
-      response = await invoke(candidate);
-      activeModel = candidate;
-      lastError = undefined;
-      break;
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const canFallback =
-        /not found|404|unsupported model|503|unavailable|overloaded|high demand|500|internal/i.test(
-          msg
-        );
-      if (canFallback && idx + 1 < candidateModels.length) {
-        continue;
-      }
-      throw mapGeminiError(err);
-    }
-  }
-
-  if (!response) {
-    throw mapGeminiError(lastError);
-  }
+  const { result: response, modelUsed } = await generateGeminiContentWithFailover({
+    contents: [{ role: 'user', parts: params.parts }],
+    timeoutMs: GEMINI_TIMEOUT_MS,
+    timeoutMessage:
+      'Identity verification timed out waiting for Gemini AI. Please try again.',
+    errorFallbackMessage:
+      'Unable to complete AI image verification at the moment. Please try again.',
+    logScope: 'IdentityVerification',
+    config: {
+      systemInstruction: params.systemInstruction,
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: params.schema,
+    },
+  });
 
   const rawText = response.text?.trim() ?? '';
   if (!rawText) {
@@ -236,7 +123,7 @@ async function generateStructuredJson<T>(params: {
 
   try {
     const parsed = JSON.parse(rawText) as T;
-    return { data: parsed, modelUsed: activeModel };
+    return { data: parsed, modelUsed };
   } catch {
     throw new ApiError(
       502,
@@ -297,12 +184,10 @@ export async function enrollReferenceFace(
     imageDataUrl,
     'Reference face image'
   );
-  const { ai, model } = resolveGeminiClient();
+  assertGeminiConfigured();
 
   const { data: analysis, modelUsed } =
     await generateStructuredJson<EnrollmentAiOutput>({
-      ai,
-      model,
       systemInstruction:
         'You are a strict bank KYC image quality inspector. Assess whether the uploaded image contains exactly one clear, real, unobstructed human face suitable as a customer reference photo. Never assume a non-face illustration, blank image, multiple faces, or heavily obscured face is valid.',
       parts: [
@@ -499,12 +384,10 @@ export async function verifyCustomerIdentity(
     'Verification capture image'
   );
 
-  const { ai, model } = resolveGeminiClient();
+  assertGeminiConfigured();
 
   const { data: analysis, modelUsed } =
     await generateStructuredJson<VerifyIdentityAiOutput>({
-      ai,
-      model,
       systemInstruction:
         'You are an evidence-focused bank KYC visual verification assistant. Compare Image 1 (stored customer reference face) against Image 2 (newly captured verification image). Be strictly honest and conservative: never exaggerate similarity or claim certainty. Assess (1) whether a clear single human face is present in Image 2, (2) visual facial consistency between Image 1 and Image 2 with a 0-100 probabilistic similarity indicator, and (3) passive presentation cues in Image 2 (screen glare, moire patterns, printed photo edges, flat cutout artifacts, or unnatural lighting).',
       parts: [

@@ -10,6 +10,22 @@ dotenv.config({
 });
 dotenv.config();
 
+export function parseGeminiApiKeys(
+  keysCsv?: string | null,
+  singleKey?: string | null
+): string[] {
+  const rawParts = [
+    ...(keysCsv ?? '').split(','),
+    singleKey ?? '',
+  ];
+
+  const cleaned = rawParts
+    .map((part) => part.trim().replace(/^["']|["']$/g, '').trim())
+    .filter((part) => part.length > 0);
+
+  return Array.from(new Set(cleaned));
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
@@ -24,6 +40,10 @@ const envSchema = z.object({
     : z.string().min(1).default('riskpulse-dev-secret-change-in-production'),
   JWT_EXPIRES_IN: z.string().min(1).default('1d'),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
+  GEMINI_API_KEYS: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? '').trim()),
   GEMINI_API_KEY: z
     .string()
     .optional()
@@ -33,7 +53,7 @@ const envSchema = z.object({
     .optional()
     .transform((v) => {
       const cleaned = (v ?? '').trim();
-      return cleaned.length > 0 ? cleaned : 'gemini-2.5-flash';
+      return cleaned.length > 0 ? cleaned : 'gemini-3.8-flash';
     }),
 });
 
@@ -55,7 +75,13 @@ if (!isProduction && !parsedOrigins.includes('http://localhost:3000')) {
   parsedOrigins.push('http://localhost:3000');
 }
 
+const geminiApiKeys = parseGeminiApiKeys(
+  parsed.data.GEMINI_API_KEYS,
+  parsed.data.GEMINI_API_KEY
+);
+
 export const env = {
   ...parsed.data,
+  geminiApiKeys,
   corsOrigins: Array.from(new Set(parsedOrigins)),
 };

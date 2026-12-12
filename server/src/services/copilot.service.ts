@@ -1,11 +1,13 @@
 import crypto from 'crypto';
-import path from 'path';
-import dotenv from 'dotenv';
-import { GoogleGenAI, type Content, type Part } from '@google/genai';
+import { type Content, type Part } from '@google/genai';
 import { Role } from '@prisma/client';
-import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { ApiError } from '../utils/ApiError';
+import {
+  assertGeminiConfigured,
+  generateGeminiContentWithFailover,
+  mapGeminiClientError,
+} from '../utils/geminiClient';
 import {
   COPILOT_FUNCTION_DECLARATIONS,
   executeCopilotTool,
@@ -90,24 +92,6 @@ function enforceRateLimit(userId: string): void {
   rateLimitBuckets.set(userId, timestamps);
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new ApiError(504, 'Gemini AI took too long to respond. Please try again.'));
-    }, ms);
-
-    promise
-      .then((value) => {
-        clearTimeout(timer);
-        resolve(value);
-      })
-      .catch((error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-  });
-}
-
 function parseAnswerAndFindings(rawText: string): {
   answer: string;
   findings: string[];
@@ -183,24 +167,7 @@ export async function runGeminiCopilotQuery(
   actorUser: { id: string; role: Role },
   ipAddress?: string
 ): Promise<CopilotQueryResult> {
-  if (process.env.NODE_ENV !== 'production') {
-    dotenv.config({
-      path: path.resolve(__dirname, '../../.env'),
-      override: true,
-    });
-  }
-
-  const apiKey = (
-    process.env.GEMINI_API_KEY?.trim() ||
-    env.GEMINI_API_KEY?.trim() ||
-    ''
-  );
-  if (!apiKey) {
-    throw new ApiError(
-      503,
-      'Gemini AI service is not configured on the server (missing GEMINI_API_KEY).'
-    );
-  }
+  assertGeminiConfigured();
 
   enforceRateLimit(actorUser.id);
   cleanupExpiredSessions();
@@ -222,23 +189,7 @@ export async function runGeminiCopilotQuery(
     { role: 'user', parts: [{ text: input.message }] },
   ];
 
-  const ai = new GoogleGenAI({ apiKey });
-  const DEFAULT_MODEL = 'gemini-2.5-flash';
-  const configuredModel =
-    process.env.GEMINI_MODEL?.trim() ||
-    env.GEMINI_MODEL?.trim() ||
-    DEFAULT_MODEL;
-  const candidateModels = Array.from(
-    new Set([
-      configuredModel,
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
-      'gemini-3.5-flash',
-      'gemini-4-hydrogen',
-    ])
-  );
-  let activeModelIndex = 0;
-  let activeModel = candidateModels[0];
+  let activeModel: string | undefined;
   const toolsUsed = new Set<string>();
   const referencesMap = new Map<string, CopilotReference>();
   let totalToolCalls = 0;
@@ -247,42 +198,22 @@ export async function runGeminiCopilotQuery(
   let finalText = '';
 
   const callGenerateContent = async () => {
-    let lastErr: unknown;
-    for (let idx = activeModelIndex; idx < candidateModels.length; idx += 1) {
-      const candidate = candidateModels[idx];
-      try {
-        const res = await withTimeout(
-          ai.models.generateContent({
-            model: candidate,
-            contents,
-            config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
-              temperature: 0.2,
-              tools: [{ functionDeclarations: COPILOT_FUNCTION_DECLARATIONS }],
-            },
-          }),
-          GEMINI_TIMEOUT_MS
-        );
-        activeModelIndex = idx;
-        activeModel = candidate;
-        return res;
-      } catch (err) {
-        lastErr = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        const isRetriableModelIssue =
-          /not found|404|unsupported model|503|unavailable|overloaded|high demand|500|internal/i.test(
-            msg
-          );
-        if (isRetriableModelIssue && idx + 1 < candidateModels.length) {
-          console.warn(
-            `[Copilot] Model "${candidate}" unavailable (${msg.slice(0, 140)}); trying "${candidateModels[idx + 1]}".`
-          );
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastErr;
+    const { result, modelUsed } = await generateGeminiContentWithFailover({
+      contents,
+      preferredModel: activeModel,
+      timeoutMs: GEMINI_TIMEOUT_MS,
+      timeoutMessage: 'Gemini AI took too long to respond. Please try again.',
+      errorFallbackMessage:
+        'Gemini AI service is temporarily unavailable. Please try again.',
+      logScope: 'Copilot',
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        temperature: 0.2,
+        tools: [{ functionDeclarations: COPILOT_FUNCTION_DECLARATIONS }],
+      },
+    });
+    activeModel = modelUsed;
+    return result;
   };
 
   try {
@@ -349,42 +280,8 @@ export async function runGeminiCopilotQuery(
       });
     }
   } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
-    }
-
-    const rawMessage =
-      error instanceof Error ? error.message : 'Unexpected Gemini AI error';
-    const isAuthError =
-      /api key|api_key_invalid|unauthorized|permission_denied|401|403/i.test(
-        rawMessage
-      );
-    const isQuotaError = /quota|rate limit|resource_exhausted|429/i.test(
-      rawMessage
-    );
-    const isModelError = /not found|404|unsupported model/i.test(rawMessage);
-
-    if (isAuthError) {
-      throw new ApiError(
-        502,
-        'Gemini AI rejected the server API key. Please check GEMINI_API_KEY on the server.'
-      );
-    }
-    if (isQuotaError) {
-      throw new ApiError(
-        429,
-        'Gemini API quota exceeded or rate-limited. Please wait a moment or check your API key quota.'
-      );
-    }
-    if (isModelError) {
-      throw new ApiError(
-        502,
-        `Configured Gemini model "${activeModel}" is unavailable. Please verify GEMINI_MODEL on the server.`
-      );
-    }
-
-    throw new ApiError(
-      502,
+    throw mapGeminiClientError(
+      error,
       'Gemini AI service is temporarily unavailable. Please try again.'
     );
   }
