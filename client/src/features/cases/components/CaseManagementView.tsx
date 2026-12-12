@@ -9,10 +9,9 @@ import { RiskBadge } from "@/components/shared/RiskBadge";
 import { SyntheticDataBadge } from "@/components/shared/SyntheticDataBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -194,17 +193,30 @@ export function CaseManagementView({
           }
         />
       ) : (
-        <div className="grid gap-5 lg:grid-cols-12">
-          <div className="lg:col-span-7">
-            <Card>
-              <Table>
+        <div className="grid items-start gap-6 lg:grid-cols-12">
+          <div className="min-w-0 lg:sticky lg:top-20 lg:col-span-5 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
+            <Card className="overflow-hidden">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-rp-border p-5">
+                <CardTitle className="text-sm font-semibold">Case Queue</CardTitle>
+                <Badge variant="neutral" className="text-[11px] tabular-nums">
+                  {cases.length} {cases.length === 1 ? "case" : "cases"}
+                </Badge>
+              </CardHeader>
+              <table className="w-full table-fixed caption-bottom text-left text-sm">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Case</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Priority</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Assignee</TableHead>
+                    <TableHead className="w-[33%] px-3 py-2.5 text-[11px]">
+                      Case
+                    </TableHead>
+                    <TableHead className="w-[24%] px-2.5 py-2.5 text-[11px]">
+                      Customer
+                    </TableHead>
+                    <TableHead className="w-[19%] px-2 py-2.5 text-[11px]">
+                      Priority
+                    </TableHead>
+                    <TableHead className="w-[24%] px-2 py-2.5 text-[11px]">
+                      Status
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -223,43 +235,50 @@ export function CaseManagementView({
                           setSelectedCaseId(item.caseId);
                         }}
                       >
-                        <TableCell>
-                          <div className="font-mono text-xs font-semibold text-rp-primary">
+                        <TableCell className="px-3 py-3 align-top">
+                          <div className="truncate font-mono text-xs font-semibold text-rp-primary">
                             {item.caseId}
                           </div>
-                          <div className="max-w-xs truncate text-xs text-rp-text">
+                          <div className="truncate text-xs font-medium text-rp-text">
                             {item.title}
                           </div>
-                          <div className="text-[11px] text-rp-text-secondary">
+                          <div className="truncate text-[11px] text-rp-text-secondary">
                             Created {new Date(item.createdAt).toLocaleDateString()}
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <div className="text-xs font-medium text-rp-text">
+                        <TableCell className="px-2.5 py-3 align-top">
+                          <div className="truncate text-xs font-medium text-rp-text">
                             {item.customerName}
                           </div>
-                          <div className="font-mono text-[11px] text-rp-text-secondary">
+                          <div
+                            className="max-w-[140px] truncate font-mono text-[11px] text-rp-text-secondary"
+                            title={item.customerId}
+                          >
                             {item.customerId}
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <RiskBadge level={item.severity} />
+                        <TableCell className="px-2 py-3 align-middle">
+                          <RiskBadge
+                            level={item.severity}
+                            compact
+                            className="px-2 py-0.5 text-[11px]"
+                          />
                         </TableCell>
-                        <TableCell>
-                          <CaseStatusBadge status={item.status} />
-                        </TableCell>
-                        <TableCell className="text-xs text-rp-text-secondary">
-                          {item.assignee}
+                        <TableCell className="px-2 py-3 align-middle">
+                          <CaseStatusBadge
+                            status={item.status}
+                            className="px-2 py-0.5 text-[11px]"
+                          />
                         </TableCell>
                       </TableRow>
                     );
                   })}
                 </TableBody>
-              </Table>
+              </table>
             </Card>
           </div>
 
-          <div className="lg:col-span-5">
+          <div className="min-w-0 lg:col-span-7">
             <CaseDetailPanel
               caseItem={selectedCase}
               assignees={assignees}

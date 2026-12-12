@@ -26,7 +26,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </SheetContent>
       </Sheet>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
         <TopNav onOpenMobileNav={() => setMobileNavOpen(true)} />
         <main className="flex-1 p-4 sm:p-6">
           <div className="mx-auto w-full max-w-7xl space-y-6">{children}</div>

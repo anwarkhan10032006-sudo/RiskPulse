@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import type { CaseWorkflowStatus } from "@/features/fraud-intelligence/types";
 
 const CASE_STATUS_META: Record<
@@ -15,7 +16,17 @@ const CASE_STATUS_META: Record<
   closed_confirmed: { label: "Closed (Confirmed)", variant: "neutral" },
 };
 
-export function CaseStatusBadge({ status }: { status: CaseWorkflowStatus }) {
+export function CaseStatusBadge({
+  status,
+  className,
+}: {
+  status: CaseWorkflowStatus;
+  className?: string;
+}) {
   const meta = CASE_STATUS_META[status];
-  return <Badge variant={meta.variant}>{meta.label}</Badge>;
+  return (
+    <Badge variant={meta.variant} className={cn("whitespace-nowrap", className)}>
+      {meta.label}
+    </Badge>
+  );
 }

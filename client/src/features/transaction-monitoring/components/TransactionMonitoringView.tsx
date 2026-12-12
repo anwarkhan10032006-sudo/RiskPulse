@@ -308,7 +308,10 @@ export function TransactionMonitoringView({
                   onClick={() => setSelectedTx(tx)}
                 >
                   <TableCell>
-                    <div className="font-mono text-xs font-semibold text-rp-text">
+                    <div
+                      className="max-w-[140px] truncate font-mono text-xs font-semibold text-rp-text"
+                      title={tx.id}
+                    >
                       {tx.id}
                     </div>
                     <div className="text-[11px] text-rp-text-secondary">
@@ -316,10 +319,13 @@ export function TransactionMonitoringView({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <div className="text-xs font-medium text-rp-text">
+                    <div className="max-w-[160px] truncate text-xs font-medium text-rp-text">
                       {tx.customerName}
                     </div>
-                    <div className="font-mono text-[11px] text-rp-text-secondary">
+                    <div
+                      className="max-w-[140px] truncate font-mono text-[11px] text-rp-text-secondary"
+                      title={tx.customerId}
+                    >
                       {tx.customerId}
                     </div>
                   </TableCell>
